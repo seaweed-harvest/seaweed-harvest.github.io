@@ -1,5 +1,5 @@
 import {createPhotoViewer,createPhotoImageCache,createCaptionDrafts} from "./cosme_photo_viewer.mjs?v=6";
-import {createGalleryPreviews} from "./cosme_gallery_previews.mjs?v=1";
+import {createGalleryPreviews} from "./cosme_gallery_previews.mjs?v=2";
 import {createQueuedBatch,putBatch,getBatch,listPendingBatches,listQueuedPhotos,putQueuedPhoto,deleteBatch,queueCounts,matchQueuedReplacements} from "./cosme_photo_upload_queue.mjs?v=3";
 import {LIBRARY_BUCKET,PROJECTS,EXAMPLES,filterLibrary,localDateTime,libraryMetadata,validateLibraryFile} from "./cosme_project_library_core.mjs?v=3";
 import {prepareLibraryImage,captureTimestamp} from "./cosme_photo_exif.mjs?v=2";
@@ -65,6 +65,7 @@ export function createProjectLibrary(client,root,kind){
       folders=nextFolders;
       if(!unchanged){items=nextItems;trashItems=nextTrash}
       canEdit=nextCanEdit;loaded=true;message="";failed=false;
+      if(kind==="photos")previews.setStoredPaths(data.thumbnail_paths||[],canEdit);
       if(unchanged)status("");
       else draw();
       if(kind==="photos"&&canEdit)discoverRecovery().catch(()=>{});
@@ -739,6 +740,9 @@ export function createProjectLibrary(client,root,kind){
           }
         }
         entry.done=true;entry.lastError="";
+        // Derived thumbnail creation is best-effort and never blocks the published photo record.
+        if(entry.reservation?.object_path&&entry.prepared)
+          await previews.storeFromBlob(entry.reservation.object_path,entry.prepared).catch(()=>false);
         delete entry.original;delete entry.prepared;
         await putQueuedPhoto(entry);
       }
@@ -1115,6 +1119,24 @@ export function createProjectLibrary(client,root,kind){
       selectedIds.clear();photoLimit=photoBatchSize;draw();
     });
     button(menu,"Refresh",()=>{more.open=false;if(!busy)load()});
+    if(canEdit&&!viewTrash){
+      const prepare=button(menu,"Prepare gallery thumbnails",async()=>{
+        if(prepare.dataset.running==="true"){
+          previews.stopPreparation();more.open=false;return;
+        }
+        if(busy||hasActiveInteraction())return;
+        const paths=items.map(i=>i.object_path).filter(Boolean),missing=previews.missingCount(paths);
+        more.open=false;
+        if(!missing){status("All gallery thumbnails are prepared.");return}
+        if(!confirm("Prepare "+missing+" shared thumbnails? This downloads existing originals once. Use Wi-Fi and keep this gallery open. Published photos are not changed."))return;
+        prepare.dataset.running="true";prepare.textContent="Stop thumbnail preparation";
+        try{
+          const result=await previews.prepare(paths,p=>status("Preparing shared thumbnails: "+p.attempted+" / "+p.total+" · "+p.saved+" saved"+(p.failed?" · "+p.failed+" skipped":"")));
+          if(result)status((result.stopped?"Preparation paused":"Preparation finished")+" · "+result.saved+" shared thumbnails saved"+(result.failed?" · "+result.failed+" skipped":""));
+        }catch(e){status("Thumbnail preparation stopped: "+(e.message||"Please retry"),true)}
+        finally{delete prepare.dataset.running;prepare.textContent="Prepare gallery thumbnails"}
+      });
+    }
     refreshResumeAction();
     const notice=add(root,"p","metrics-small-note",message);
     notice.hidden=!message;notice.dataset.libraryStatus="";notice.setAttribute("role",failed?"alert":"status");

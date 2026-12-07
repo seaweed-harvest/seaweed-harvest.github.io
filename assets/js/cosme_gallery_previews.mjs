@@ -1,7 +1,50 @@
 // Private, bounded gallery preview loader. Originals are never changed.
 export function createGalleryPreviews(client,bucket,{limit=3,cacheLimit=96}={}){
   const cache=new Map(),jobs=new Map(),queue=[];
+  const thumbnailBucket="cosme-project-thumbnails",stored=new Set();
+  const thumbnailPath=path=>path+".thumb.jpg";
+  let canStore=false,preparation=null;
   let active=0,paused=false,observer=null;
+  function setStoredPaths(paths,editable){stored.clear();for(const p of paths||[])stored.add(p);canStore=editable===true;}
+  async function saveThumbnail(path,blob){
+    if(!canStore||stored.has(path)||blob.size>131072)return stored.has(path);
+    const response=await client.storage.from(thumbnailBucket).upload(thumbnailPath(path),blob,{contentType:"image/jpeg",cacheControl:"3600",upsert:false});
+    if(response.error&&!/already exists|duplicate|409/i.test(String(response.error.message)+" "+String(response.error.statusCode)))return false;
+    stored.add(path);return true;
+  }
+  async function loadBlob(bucketName,path,signal){
+    const {data,error}=await client.storage.from(bucketName).createSignedUrl(path,300);
+    if(error||!data?.signedUrl)throw error||Error("Image unavailable");
+    if(signal?.aborted)throw Error("Cancelled");
+    const response=await fetch(data.signedUrl,{signal});
+    if(!response.ok)throw Error("Image download failed");
+    return response.blob();
+  }
+  async function storeFromBlob(path,blob){
+    if(!canStore||!path||!blob||stored.has(path))return false;
+    try{return await saveThumbnail(path,await smallBlob(blob))}catch{return false}
+  }
+  function missingCount(paths){return paths.filter(path=>!stored.has(path)).length}
+  async function prepare(paths,onProgress=()=>{}){
+    if(!canStore||preparation)return;
+    pause();const controller=new AbortController();preparation=controller;
+    const missing=[...new Set(paths)].filter(path=>!stored.has(path));
+    let saved=0,failed=0,attempted=0;
+    try{
+      onProgress({saved,failed,attempted,total:missing.length});
+      for(const path of missing){
+        if(controller.signal.aborted||document.visibilityState==="hidden")break;
+        try{
+          const blob=await smallBlob(await loadBlob(bucket,path,controller.signal));
+          if(controller.signal.aborted)break;
+          if(await saveThumbnail(path,blob))saved++;else failed++;
+        }catch{if(controller.signal.aborted)break;failed++}
+        attempted++;onProgress({saved,failed,attempted,total:missing.length});
+      }
+      return {saved,failed,attempted,total:missing.length,stopped:attempted<missing.length};
+    }finally{if(preparation===controller){preparation=null;resume()}}
+  }
+  function stopPreparation(){if(preparation){const previous=preparation;preparation=null;previous.abort();resume()}}
   const targets=new Map();
   function evict(){
     for(const [path,url] of cache){
@@ -61,6 +104,13 @@ export function createGalleryPreviews(client,bucket,{limit=3,cacheLimit=96}={}){
       job.started=true;active++;
       const timeout=setTimeout(()=>job.controller.abort(),25000);
       (async()=>{
+        if(stored.has(path)){
+          try{
+            const blob=await loadBlob(thumbnailBucket,thumbnailPath(path),job.controller.signal);
+            if(job.controller.signal.aborted||jobs.get(path)!==job)return;
+            const url=URL.createObjectURL(blob);cache.set(path,url);paint(path,url);evict();return;
+          }catch{if(job.controller.signal.aborted)return;stored.delete(path)}
+        }
         const {data,error}=await client.storage.from(bucket).createSignedUrl(path,300);
         if(error||!data?.signedUrl)throw error||Error("Preview unavailable");
         if(job.controller.signal.aborted) return;
@@ -70,6 +120,7 @@ export function createGalleryPreviews(client,bucket,{limit=3,cacheLimit=96}={}){
           const blob=await smallBlob(await response.blob());
           if(job.controller.signal.aborted||jobs.get(path)!==job)return;
           const url=URL.createObjectURL(blob);cache.set(path,url);paint(path,url);evict();
+          if(canStore&&!job.controller.signal.aborted)await saveThumbnail(path,blob).catch(()=>false);
         }catch(error){
           if(!job.controller.signal.aborted&&jobs.get(path)===job)await fallbackOriginal(job,data.signedUrl);
         }
@@ -107,7 +158,8 @@ export function createGalleryPreviews(client,bucket,{limit=3,cacheLimit=96}={}){
     }else{targets.get(img).visible=true;schedule(path)}
   }
   function pause(){
-    paused=true;for(const job of jobs.values())job.controller.abort();
+    paused=true;if(preparation){const previous=preparation;preparation=null;previous.abort()}
+    for(const job of jobs.values())job.controller.abort();
     jobs.clear();queue.length=0;
   }
   function resume(){paused=false;for(const t of targets.values())if(t.visible&&t.img.isConnected&&!t.img.getAttribute("src"))schedule(t.path);pump()}
@@ -116,6 +168,6 @@ export function createGalleryPreviews(client,bucket,{limit=3,cacheLimit=96}={}){
     for(const t of targets.values()){t.img.removeAttribute("src");delete t.img.dataset.preview}
     targets.clear();paused=false;
   }
-  function clear(){reset();for(const url of cache.values())URL.revokeObjectURL(url);cache.clear()}
-  return {register,unregister,pause,resume,reset,clear};
+  function clear(){reset();for(const url of cache.values())URL.revokeObjectURL(url);cache.clear();stored.clear();canStore=false}
+  return {register,unregister,pause,resume,reset,clear,setStoredPaths,storeFromBlob,missingCount,prepare,stopPreparation};
 }
