@@ -124,7 +124,10 @@ export function createProjectLibrary(client,root,kind){
           for(const tile of tiles){
             if(tile.dataset.photoId!==current.id)continue;
             const img=tile.querySelector("img");
-            if(img?.complete&&img.naturalWidth>0&&img.dataset.preview==="small")return {url:img.currentSrc||img.src,preview:true};
+            if(img?.complete&&img.naturalWidth>0){
+              const url=img.currentSrc||img.src;
+              return img.dataset.preview==="small"?{url,preview:true}:url;
+            }
           }
           return null;
         },

@@ -357,7 +357,7 @@ export function createPhotoViewer({
     };
     // Previously viewed thumbnail URLs may expire after 60 seconds.
     // Re-sign only if the browser cannot reuse the already downloaded original.
-    recoverImage=()=>{if(existing&&image.src===existing)loadFresh()};
+    recoverImage=()=>{if(existing&&image.src===existing&&!requestedFresh)loadFresh()};
     if(existing){
       image.src=existing;
       content.classList.remove("is-photo-loading","has-photo-preview");

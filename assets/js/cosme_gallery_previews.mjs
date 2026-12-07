@@ -34,7 +34,19 @@ export function createGalleryPreviews(client,bucket,{limit=3,cacheLimit=96}={}){
     }finally{source?.close?.();if(temporary)URL.revokeObjectURL(temporary)}
   }
   function visibleTargets(path){return [...targets.values()].filter(t=>t.path===path&&t.visible&&t.img.isConnected)}
-  function paint(path,url){for(const t of visibleTargets(path)){t.img.src=url;t.img.dataset.preview="small"}}
+  function paint(path,url,kind="small"){for(const t of visibleTargets(path)){t.img.src=url;t.img.dataset.preview=kind}}
+  function fallbackOriginal(job,url){
+    return new Promise(resolve=>{
+      const preloaded=new Image();let timer;
+      const finish=()=>{clearTimeout(timer);job.controller.signal.removeEventListener("abort",stop);preloaded.onload=null;preloaded.onerror=null;resolve()};
+      const stop=()=>{preloaded.removeAttribute("src");finish()};
+      preloaded.onload=()=>{if(!job.controller.signal.aborted&&jobs.get(job.path)===job)paint(job.path,url,"original");finish()};
+      preloaded.onerror=finish;timer=setTimeout(stop,15000);
+      job.controller.signal.addEventListener("abort",stop,{once:true});
+      if(job.controller.signal.aborted){stop();return}
+      preloaded.src=url;
+    });
+  }
   function schedule(path){
     if(paused||!visibleTargets(path).length)return;
     const hit=touch(path);if(hit){paint(path,hit);return}
@@ -47,18 +59,24 @@ export function createGalleryPreviews(client,bucket,{limit=3,cacheLimit=96}={}){
       const job=queue.shift(),path=job.path;
       if(jobs.get(path)!==job||!visibleTargets(path).length){if(jobs.get(path)===job)jobs.delete(path);continue}
       job.started=true;active++;
+      const timeout=setTimeout(()=>job.controller.abort(),25000);
       (async()=>{
         const {data,error}=await client.storage.from(bucket).createSignedUrl(path,300);
         if(error||!data?.signedUrl)throw error||Error("Preview unavailable");
         if(job.controller.signal.aborted) return;
-        const response=await fetch(data.signedUrl,{signal:job.controller.signal});
-        if(!response.ok)throw Error("Preview download failed");
-        const blob=await smallBlob(await response.blob());
-        if(job.controller.signal.aborted||jobs.get(path)!==job)return;
-        const url=URL.createObjectURL(blob);cache.set(path,url);paint(path,url);evict();
+        try{
+          const response=await fetch(data.signedUrl,{signal:job.controller.signal});
+          if(!response.ok)throw Error("Preview download failed");
+          const blob=await smallBlob(await response.blob());
+          if(job.controller.signal.aborted||jobs.get(path)!==job)return;
+          const url=URL.createObjectURL(blob);cache.set(path,url);paint(path,url);evict();
+        }catch(error){
+          if(!job.controller.signal.aborted&&jobs.get(path)===job)await fallbackOriginal(job,data.signedUrl);
+        }
       })().catch(()=>{
         // Leave a tappable tile; opening it still uses the independent original viewer.
       }).finally(()=>{
+        clearTimeout(timeout);
         if(jobs.get(path)===job)jobs.delete(path);
         active--;pump();
       });
