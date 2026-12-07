@@ -885,7 +885,8 @@ function renderUsers() {
       <td class="row-actions">${user.is_protected_owner
         ? '<span class="protected-owner-label" title="This owner account cannot be edited or removed">Protected owner</span>'
         : `<button type="button" data-edit-user="${escapeHtml(user.id)}">Edit</button>`}
-        <button type="button" data-password-reset-link="${escapeHtml(user.id)}"${canCreatePasswordResetLink(user) ? "" : " disabled"}>${user.email ? "Email reset" : "Reset link"}</button>
+        ${user.email ? `<button type="button" data-password-reset-link="${escapeHtml(user.id)}" data-reset-delivery="email"${canCreatePasswordResetLink(user) ? "" : " disabled"}>Email reset</button>` : ""}
+        <button type="button" data-password-reset-link="${escapeHtml(user.id)}" data-reset-delivery="manual_link"${canCreatePasswordResetLink(user) ? "" : " disabled"}>Reset link</button>
         ${state.actor?.is_protected_owner === true
           ? `<button type="button" data-mcp-access="${escapeHtml(user.id)}">ChatGPT access</button>`
           : ""}</td>
@@ -957,7 +958,7 @@ async function handleUserTableClick(event) {
   }
   const resetButton = event.target.closest("[data-password-reset-link]");
   if (resetButton) {
-    createPasswordResetLink(resetButton.dataset.passwordResetLink);
+    createPasswordResetLink(resetButton.dataset.passwordResetLink, resetButton.dataset.resetDelivery);
     return;
   }
   const button = event.target.closest("[data-edit-user]");
@@ -1207,22 +1208,23 @@ function canCreatePasswordResetLink(user) {
     || state.actor.can_manage_admin_users;
 }
 
-async function createPasswordResetLink(userId) {
+async function createPasswordResetLink(userId, delivery = "auto") {
   const user = state.users.find((row) => row.id === userId);
   if (!user || !canCreatePasswordResetLink(user)) return;
+  const emailRequested = delivery === "email" || (delivery === "auto" && Boolean(user.email));
   const accountName = user.display_name || user.email || user.phone || "Selected user";
   els.passwordResetLinkAccount.textContent = accountName;
   els.passwordResetLinkValue.value = "";
-  els.passwordResetLinkField.hidden = Boolean(user.email);
-  els.passwordResetLinkInstructions.textContent = user.email
+  els.passwordResetLinkField.hidden = true;
+  els.passwordResetLinkInstructions.textContent = emailRequested
     ? "Sending a secure password reset to the account email."
     : "Send this link privately to the user. It expires in one hour and can only be used once.";
   els.copyPasswordResetLink.disabled = true;
-  setStatus(els.passwordResetLinkStatus, user.email ? "Sending reset email..." : "Creating secure link...");
+  setStatus(els.passwordResetLinkStatus, emailRequested ? "Sending reset email..." : "Creating secure link...");
   els.passwordResetLinkDialog.showModal();
 
   try {
-    const result = await invokeAdminUsers({ action: "create_password_reset_link", user_id: userId });
+    const result = await invokeAdminUsers({ action: "create_password_reset_link", user_id: userId, delivery_method: emailRequested ? "email" : "manual_link" });
     if (result.delivery === "email") {
       els.passwordResetLinkInstructions.textContent = "The user can open the email and choose a new password. The reset expires in one hour.";
       els.passwordResetLinkField.hidden = true;
@@ -1241,7 +1243,7 @@ async function createPasswordResetLink(userId) {
     els.passwordResetLinkValue.select();
   } catch (error) {
     if (isAuthSessionError(error)) {
-      sessionStorage.setItem(pendingPasswordResetUserKey, userId);
+      sessionStorage.setItem(pendingPasswordResetUserKey, JSON.stringify({ userId, delivery: emailRequested ? "email" : "manual_link" }));
       const message = encodeURIComponent("Your sign-in ended. Sign in again to create the reset link.");
       window.location.replace(`./login.html?return=admin_users.html&error=${message}`);
       return;
@@ -1251,10 +1253,19 @@ async function createPasswordResetLink(userId) {
 }
 
 async function resumePasswordResetLink() {
-  const userId = sessionStorage.getItem(pendingPasswordResetUserKey);
-  if (!userId) return;
+  const pending = sessionStorage.getItem(pendingPasswordResetUserKey);
+  if (!pending) return;
   sessionStorage.removeItem(pendingPasswordResetUserKey);
-  if (state.users.some((row) => row.id === userId)) await createPasswordResetLink(userId);
+  let userId = pending;
+  let delivery = "auto";
+  try {
+    const saved = JSON.parse(pending);
+    if (saved && typeof saved.userId === "string") {
+      userId = saved.userId;
+      delivery = saved.delivery === "manual_link" ? "manual_link" : "email";
+    }
+  } catch { /* Legacy pending user ID. */ }
+  if (state.users.some((row) => row.id === userId)) await createPasswordResetLink(userId, delivery);
 }
 
 async function copyPasswordResetLink() {
