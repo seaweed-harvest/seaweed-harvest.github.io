@@ -1,4 +1,5 @@
-import {createPhotoViewer,createPhotoImageCache,createCaptionDrafts} from "./cosme_photo_viewer.mjs?v=5";
+import {createPhotoViewer,createPhotoImageCache,createCaptionDrafts} from "./cosme_photo_viewer.mjs?v=6";
+import {createGalleryPreviews} from "./cosme_gallery_previews.mjs?v=1";
 import {createQueuedBatch,putBatch,getBatch,listPendingBatches,listQueuedPhotos,putQueuedPhoto,deleteBatch,queueCounts,matchQueuedReplacements} from "./cosme_photo_upload_queue.mjs?v=3";
 import {LIBRARY_BUCKET,PROJECTS,EXAMPLES,filterLibrary,localDateTime,libraryMetadata,validateLibraryFile} from "./cosme_project_library_core.mjs?v=3";
 import {prepareLibraryImage,captureTimestamp} from "./cosme_photo_exif.mjs?v=2";
@@ -13,26 +14,7 @@ export function createProjectLibrary(client,root,kind){
   let recovery=null,autoResumed=new Set();
   let mapRenderer=null,mapState=null,mapTicket=0;
   const photoCache=createPhotoImageCache(client,LIBRARY_BUCKET);
-  // Reuse identical short-lived private URLs so redraws can hit the browser/CDN
-  // cache rather than signing and downloading the same thumbnails repeatedly.
-  const thumbnailUrls=new Map();
-  const THUMBNAIL_SECONDS=300;
-  function thumbnailUrl(path){
-    const now=Date.now(),cached=thumbnailUrls.get(path);
-    if(cached&&cached.expires>now)return cached.promise;
-    const entry={expires:now+(THUMBNAIL_SECONDS-30)*1000,promise:null};
-    entry.promise=client.storage.from(LIBRARY_BUCKET).createSignedUrl(path,THUMBNAIL_SECONDS)
-      .then(({data,error})=>{
-        if(error||!data?.signedUrl)throw error||Error("Photo thumbnail unavailable");
-        return data.signedUrl;
-      }).catch(error=>{
-        if(thumbnailUrls.get(path)===entry)thumbnailUrls.delete(path);
-        throw error;
-      });
-    thumbnailUrls.set(path,entry);
-    while(thumbnailUrls.size>1000)thumbnailUrls.delete(thumbnailUrls.keys().next().value);
-    return entry.promise;
-  }
+  const previews=createGalleryPreviews(client,LIBRARY_BUCKET);
   const captionDrafts=createCaptionDrafts(
     typeof sessionStorage==="undefined"?null:sessionStorage
   );
@@ -49,7 +31,7 @@ export function createProjectLibrary(client,root,kind){
   }
   function clear(){
     photoLoadObserver?.disconnect();photoLoadObserver=null;photoLimit=photoBatchSize;
-    releasePhotoMap();photoCache.clear();thumbnailUrls.clear();mapState=null;epoch++;
+    releasePhotoMap();photoCache.clear();previews.clear();mapState=null;epoch++;
     folders=[];items=[];trashItems=[];canEdit=false;loaded=false;busy=false;
     filters={};page=0;filtersOpen=false;viewTrash=false;favoritesOnly=false;
     selectMode=false;selectedIds.clear();photoSearchOpen=false;
@@ -132,7 +114,8 @@ export function createProjectLibrary(client,root,kind){
   }
   async function openFile(item,download=false){
     if(kind==="photos"&&!download){
-      return createPhotoViewer({
+      previews.pause();
+      try{return createPhotoViewer({
         client,root,bucket:LIBRARY_BUCKET,photo:item,
         photos:filterLibrary(items,filters).filter(p=>!favoritesOnly||p.is_favourite),
         canEdit,imageCache:photoCache,drafts:captionDrafts,
@@ -141,10 +124,11 @@ export function createProjectLibrary(client,root,kind){
           for(const tile of tiles){
             if(tile.dataset.photoId!==current.id)continue;
             const img=tile.querySelector("img");
-            if(img?.complete&&img.naturalWidth>0)return img.currentSrc||img.src;
+            if(img?.complete&&img.naturalWidth>0&&img.dataset.preview==="small")return {url:img.currentSrc||img.src,preview:true};
           }
           return null;
         },
+        onClose:()=>previews.resume(),
         onChange:()=>{
           // A caption/favourite edit does not change the grid's image tiles.
           // Preserve decoded thumbnails instead of remounting the entire grid
@@ -159,6 +143,7 @@ export function createProjectLibrary(client,root,kind){
             syncPhotoTileFavourite(tile,updated);
             if(favoritesOnly&&!updated.is_favourite){
               const row=tile.closest(".library-photo-row");
+              const img=tile.querySelector("img");if(img)previews.unregister(img);
               (row||tile).remove();
             }
           });
@@ -189,7 +174,7 @@ export function createProjectLibrary(client,root,kind){
             window.location.assign("./cosme_metrics.html?tab=journal&entry="+encodeURIComponent(related[0].id));
           }catch(e){status("Journal unavailable: "+(e.message||"Please retry."),true);}
         }
-      });
+      });}catch(error){previews.resume();throw error}
     }
     if(download){
       try{
@@ -949,23 +934,8 @@ export function createProjectLibrary(client,root,kind){
     const photo=add(tile,"button","library-tile-open");photo.type="button";
     photo.setAttribute("aria-label",(selectMode?"Select ":"Open ")+item.title);
     const img=add(photo,"img");img.alt="";img.loading="lazy";img.fetchPriority="low";
-    const objectPath=item.object_path;
-    let requested=false;
-    const getThumbnail=()=>{
-      if(requested)return;requested=true;
-      // Image resizing is unavailable on the Supabase Free tier.
-      thumbnailUrl(objectPath).then(url=>{
-        // A metadata refresh may complete while an already mounted tile is loading.
-        if(img.isConnected&&item.object_path===objectPath)img.src=url;
-      }).catch(()=>{requested=false});
-    };
-    // Generate private signed URLs only as tiles approach the viewport.
-    if(typeof IntersectionObserver==="function"){
-      const observer=new IntersectionObserver(entries=>{
-        if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();getThumbnail()}
-      },{rootMargin:"250px"});
-      observer.observe(img);
-    }else getThumbnail();
+    img.decoding="async";
+    previews.register(img,item.object_path);
     add(photo,"span","library-tile-check","");
     photo.addEventListener("click",()=>{
       if(selectMode)togglePhotoSelection(item,tile);
@@ -1059,6 +1029,7 @@ export function createProjectLibrary(client,root,kind){
     if(upload)actions.insertBefore(resume,upload);
   }
   function drawPhotos(){
+    previews.reset();
     photoLoadObserver?.disconnect();photoLoadObserver=null;
     releasePhotoMap();
     root.replaceChildren();

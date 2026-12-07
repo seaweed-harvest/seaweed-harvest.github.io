@@ -94,7 +94,7 @@ export function boundedPhotoSave(task,timeoutMs=12000){
 export function createPhotoViewer({
   client,root,bucket,photo,photos,canEdit=false,imageCache,thumbnailFor=()=>null,
   onChange=()=>{},onFavourite=()=>{},onTrash=()=>{},onEditMetadata=()=>{},
-  onDownload=()=>{},onOpenJournal=null,drafts=createCaptionDrafts(null)
+  onDownload=()=>{},onOpenJournal=null,onClose=()=>{},drafts=createCaptionDrafts(null)
 }){
   const sequence=photos.some(p=>p.id===photo.id)?photos.slice():[photo,...photos];
   let index=sequence.findIndex(p=>p.id===photo.id);
@@ -330,20 +330,22 @@ export function createPhotoViewer({
     if(!editing)feedback.textContent="";
     viewer.scrollTop=0;
     retryPhoto.hidden=true;image.alt=current.title;
-    const existing=thumbnailFor(current);
+    const thumbnail=thumbnailFor(current);
+    const existing=typeof thumbnail==="string"?thumbnail:thumbnail?.url;
+    const previewOnly=thumbnail?.preview===true;
     let requestedFresh=false;
     const loadFresh=()=>{
       if(requestedFresh||!viewer.isConnected||ticket!==requestId)return;
       requestedFresh=true;
       content.classList.add("is-photo-loading");
-      content.classList.remove("has-photo-preview");
+      content.classList.toggle("has-photo-preview",Boolean(previewOnly&&existing));
       loadingHint.hidden=false;
       if(!editing)feedback.textContent="Loading photo…";
       // Fetch only the selected photo. Full-original neighbour prefetch competes
       // with scrolling and active uploads.
       imageCache.load(current).then(({url})=>{
         if(!viewer.isConnected||ticket!==requestId)return;
-        image.src=url;content.classList.remove("is-photo-loading");
+        image.src=url;content.classList.remove("is-photo-loading","has-photo-preview");
         loadingHint.hidden=true;
         if(!editing)feedback.textContent="";
       }).catch(err=>{
@@ -360,6 +362,7 @@ export function createPhotoViewer({
       image.src=existing;
       content.classList.remove("is-photo-loading","has-photo-preview");
       loadingHint.hidden=true;
+      if(previewOnly)loadFresh();
       return;
     }
     if(typeof image.removeAttribute==="function")image.removeAttribute("src");
@@ -457,6 +460,7 @@ export function createPhotoViewer({
     if(htmlStyle)htmlStyle.overflow=previousHtmlOverflow||"";
     if(bodyStyle)bodyStyle.overflow=previousBodyOverflow||"";
     if(dirty&&!editingAdvanced)onChange();
+    onClose();
   });
   viewer.showModal();show(index);
   return {viewer,navigate,close:requestClose};
