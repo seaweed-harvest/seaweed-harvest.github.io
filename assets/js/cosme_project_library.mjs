@@ -740,9 +740,7 @@ export function createProjectLibrary(client,root,kind){
           }
         }
         entry.done=true;entry.lastError="";
-        // Derived thumbnail creation is best-effort and never blocks the published photo record.
-        if(entry.reservation?.object_path&&entry.prepared)
-          await previews.storeFromBlob(entry.reservation.object_path,entry.prepared).catch(()=>false);
+        // New photos get shared thumbnails on first gallery view; never delay or block the original upload.
         delete entry.original;delete entry.prepared;
         await putQueuedPhoto(entry);
       }
