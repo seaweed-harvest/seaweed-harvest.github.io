@@ -1,4 +1,4 @@
-const CACHE_VERSION = "seaweed-harvest-collection-v191-gallery-previews";
+const CACHE_VERSION = "seaweed-harvest-collection-v192-upload-queue";
 const NETWORK_TIMEOUT_MS = 5000;
 const APP_SHELL = [
   "./",

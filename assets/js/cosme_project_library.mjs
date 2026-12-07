@@ -11,7 +11,7 @@ const check=result=>{if(result.error)throw result.error;return result.data};
 export function createProjectLibrary(client,root,kind){
   let folders=[],items=[],trashItems=[],canEdit=false,loaded=false,busy=false,epoch=0,page=0,examples=true,filtersOpen=false;
   let filters={},message="",failed=false,viewTrash=false,favoritesOnly=false,selectMode=false,selectedIds=new Set(),photoView="grid",photoSearchOpen=false;
-  let recovery=null,autoResumed=new Set();
+  let recovery=null,recoveryTicket=0,autoResumed=new Set();
   let mapRenderer=null,mapState=null,mapTicket=0;
   const photoCache=createPhotoImageCache(client,LIBRARY_BUCKET);
   const previews=createGalleryPreviews(client,LIBRARY_BUCKET);
@@ -32,6 +32,7 @@ export function createProjectLibrary(client,root,kind){
   function clear(){
     photoLoadObserver?.disconnect();photoLoadObserver=null;photoLimit=photoBatchSize;
     releasePhotoMap();photoCache.clear();previews.clear();mapState=null;epoch++;
+    recovery=null;recoveryTicket++;
     folders=[];items=[];trashItems=[];canEdit=false;loaded=false;busy=false;
     filters={};page=0;filtersOpen=false;viewTrash=false;favoritesOnly=false;
     selectMode=false;selectedIds.clear();photoSearchOpen=false;
@@ -82,35 +83,67 @@ export function createProjectLibrary(client,root,kind){
   }
 
   async function discoverRecovery(){
-    const previousRecovery=JSON.stringify(recovery);
+    if(busy||hasActiveInteraction())return;
+    const ticket=++recoveryTicket;
     const result=await client.auth.getUser();
     const owner=result.data?.user?.id;
-    if(!owner)return;
+    if(!owner||ticket!==recoveryTicket)return;
     const pending=await listPendingBatches(owner);
-    recovery=null;
+    let next=null;
     for(const queued of pending){
+      if(ticket!==recoveryTicket||busy||hasActiveInteraction())return;
       const records=await listQueuedPhotos(queued.id);
+      if(ticket!==recoveryTicket||busy||hasActiveInteraction())return;
+      // A lost client acknowledgement must not leave a completed photo in the queue.
+      if(queued.state!=="draft"){
+        const byIndex=new Map(items.filter(p=>p.photo_metadata?.batch_id===queued.id)
+          .map(p=>[Number(p.photo_metadata.batch_index),p]));
+        for(const entry of records){
+          if(entry.ready&&entry.metadataSaved)continue;
+          const saved=byIndex.get(entry.index+1);
+          if(!saved)continue;
+          if(ticket!==recoveryTicket||busy||hasActiveInteraction())return;
+          Object.assign(entry,{ready:true,uploaded:true,metadataSaved:true,done:true,needsReselect:false,lastError:""});
+          entry.reservation={id:saved.id,revision:saved.revision};
+          delete entry.original;delete entry.prepared;
+          await putQueuedPhoto(entry);
+        }
+      }
       const counts=queueCounts(records);
       if(queued.state==="draft"){
         const hasNote=Boolean(Object.values(queued.snapshot||{}).some(v=>String(v||"").trim()));
-        if(!records.length&&!hasNote){
-          await deleteBatch(queued.id);continue;
-        }
-        recovery={id:queued.id,state:"draft",total:queued.total||0,...counts};
-        break;
+        if(!records.length&&!hasNote){await deleteBatch(queued.id);continue}
+      }else if(!records.length||counts.waiting===0){
+        await deleteBatch(queued.id);continue;
       }
-      if(!records.length||counts.waiting===0){
-        await deleteBatch(queued.id);
-        continue;
-      }
-      recovery={id:queued.id,state:queued.state,total:queued.total,...counts};
+      next={id:queued.id,state:queued.state,total:queued.total||0,...counts};
       break;
     }
-    if(!root.isConnected||busy||hasActiveInteraction())return;
-    // Do not redraw hundreds of photos just because the upload queue was checked.
-    if(JSON.stringify(recovery)!==previousRecovery)draw();
-    // Recovery is opt-in. A photo selection/dictation draft must never start
-    // uploading on its own when the iPhone returns from another app.
+    if(ticket!==recoveryTicket||!root.isConnected||busy||hasActiveInteraction())return;
+    recovery=next;
+    // Updating a queue badge should never remount the gallery.
+    refreshResumeAction();
+  }
+  async function discardRecovery(id){
+    if(!canEdit||busy||hasActiveInteraction()||!id)return;
+    const result=await client.auth.getUser();
+    const batch=await getBatch(id);
+    if(!batch||batch.owner!==result.data?.user?.id){
+      recovery=null;refreshResumeAction();await discoverRecovery();return;
+    }
+    const records=await listQueuedPhotos(id);
+    const counts=queueCounts(records);
+    if(!confirm("Clear this saved upload from this device? "+counts.waiting+
+      " unfinished entries will no longer resume. Already uploaded photos stay in the gallery. "+
+      "Unsent photos and unsaved metadata may need to be selected or entered again. Continue?"))return;
+    if(busy||hasActiveInteraction())return;
+    busy=true;recoveryTicket++;
+    try{
+      await deleteBatch(id);
+      recovery=null;refreshResumeAction();
+      status("Upload queue cleared. Published photos unchanged.");
+    }catch(err){status("Could not clear upload: "+(err.message||"Please retry"),true)}
+    finally{busy=false;await discoverRecovery().catch(()=>{})}
   }
   async function openFile(item,download=false){
     if(kind==="photos"&&!download){
@@ -326,6 +359,7 @@ export function createProjectLibrary(client,root,kind){
       currentForm.scrollIntoView({behavior:"smooth",block:"start"});
       return;
     }
+    recoveryTicket++;
     const host=root.querySelector(".library-upload-host")||root;
     const form=add(host,"form","library-batch-form");
     const head=add(form,"div","library-heading");
@@ -396,19 +430,19 @@ export function createProjectLibrary(client,root,kind){
     repairStatus.setAttribute("role","status");
     const finishPartial=button(repair,"Keep saved photos and close batch",async()=>{
       if(running||busy||!queued)return;
-      const {complete,waiting}=queueCounts(entries);
-      if(!complete||!waiting)return;
-      if(!confirm("Keep "+complete+" saved photos and close this upload? "+
-        waiting+" unfinished photos will be removed from this device's upload queue. "+
-        "They are NOT uploaded. You can select and upload them separately later."))return;
+      const {saved,waiting}=queueCounts(entries);
+      if(!waiting)return;
+      if(!confirm("Clear "+waiting+" unfinished entries from this device? "+
+        "All published photos remain in the gallery. Unsent photos and unsaved metadata may need to be selected or entered again."))return;
       finishPartial.disabled=true;
       try{
         await draftWrite;
         await deleteBatch(queued.id);
-        const summary=complete+" uploaded photos kept · "+waiting+
-          " unfinished photos removed from this device's queue";
+        const summary="Upload queue cleared · "+waiting+
+          " unfinished entries removed · published photos unchanged";
         queued=null;entries=[];recovery=null;
         form.remove();refreshResumeAction();status(summary);
+        await discoverRecovery().catch(()=>{});
       }catch(err){
         finishPartial.disabled=false;
         repairStatus.textContent="Could not close batch: "+(err?.message||"Please retry");
@@ -515,10 +549,10 @@ export function createProjectLibrary(client,root,kind){
       const outstanding=entries.filter(entry=>!entry.ready&&!entry.uploaded);
       const actionableCount=entries.filter(entry=>(!entry.ready||!entry.metadataSaved)&&!entry.needsReselect).length;
       const actionable=actionableCount>0;
-      repair.hidden=!queued||draft||!pending||running||!outstanding.length;
-      repairFiles.disabled=running;
-      finishPartial.disabled=running||busy||queueCounts(entries).complete===0;
-      finishPartial.textContent="Keep "+queueCounts(entries).complete+" saved · close batch";
+      repair.hidden=!queued||!pending||running;
+      repairFiles.disabled=running||!outstanding.length;
+      finishPartial.disabled=running||busy||!pending;
+      finishPartial.textContent="Clear unfinished upload";
       repairList.textContent=outstanding.map(entry=>entry.originalName).join(" · ");
       files.disabled=!!queued&&!draft;
       files.required=!queued?.total;
@@ -827,6 +861,7 @@ export function createProjectLibrary(client,root,kind){
         }else{
           queued.state="complete";
           await deleteBatch(queued.id);
+          recovery=null;recoveryTicket++;
           const elapsed=Math.round((Date.now()-runStartedAt)/1000);
           const summary=count.saved+" photos saved"+
             (queued.skipped?" · "+queued.skipped+" duplicates skipped":"")+
@@ -1022,14 +1057,24 @@ export function createProjectLibrary(client,root,kind){
     const actions=root.querySelector(".library-gallery-actions");
     if(!actions)return;
     actions.querySelector(".library-resume-photos")?.remove();
+    actions.querySelector(".library-discard-upload")?.remove();
     if(!recovery||(recovery.state!=="draft"&&!recovery.waiting))return;
     const label=recovery.state==="draft"?
       "Continue draft"+(recovery.total?" · "+recovery.total:""):
       "Resume "+recovery.waiting+" photos";
-    const resume=button(actions,label,()=>batchUpload(recovery.id));
+    const id=recovery.id;
+    const resume=button(actions,label,()=>batchUpload(id));
     resume.classList.add("primary","library-resume-photos");
     const upload=actions.querySelector(".library-add-photos");
     if(upload)actions.insertBefore(resume,upload);
+    const menu=actions.querySelector(".library-more-menu-items");
+    if(menu){
+      const clear=button(menu,"Clear unfinished upload",()=>{
+        menu.closest("details").open=false;
+        discardRecovery(id).catch(e=>status(e.message||"Could not clear upload",true));
+      });
+      clear.classList.add("library-discard-upload");
+    }
   }
   function drawPhotos(){
     previews.reset();
@@ -1070,6 +1115,7 @@ export function createProjectLibrary(client,root,kind){
       selectedIds.clear();photoLimit=photoBatchSize;draw();
     });
     button(menu,"Refresh",()=>{more.open=false;if(!busy)load()});
+    refreshResumeAction();
     const notice=add(root,"p","metrics-small-note",message);
     notice.hidden=!message;notice.dataset.libraryStatus="";notice.setAttribute("role",failed?"alert":"status");
     const toolbar=add(root,"div","library-gallery-toolbar");
