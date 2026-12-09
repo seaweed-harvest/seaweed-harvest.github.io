@@ -158,7 +158,14 @@ export function matchQueuedReplacements(entries,files){
     // Prefer the exact file. iOS can export a different byte length from
     // the same Photos original; a unique filename is also recoverable.
     const exact=candidates.find(entry=>Number(entry.originalBytes)===file.size);
-    const entry=exact||(candidates.length===1?candidates[0]:null);
+    // A failed HEIC may be repaired with a JPEG export using the same basename.
+    // Do not guess when multiple waiting entries share that basename.
+    const stem=name.replace(/\.(?:jpe?g)$/i,"");
+    const converted=/\.jpe?g$/i.test(name)?waiting.filter(e=>!used.has(e.key)&&
+      e.needsReselect&&/\.hei[cf]$/i.test(e.originalName||"")&&
+      String(e.originalName).toLowerCase().replace(/\.hei[cf]$/i,"")===stem):[];
+    const entry=exact||(candidates.length===1?candidates[0]:null)||
+      (!candidates.length&&converted.length===1?converted[0]:null);
     if(!entry){unmatched.push(file.name);continue}
     used.add(entry.key);matches.push({entry,file});
   }
