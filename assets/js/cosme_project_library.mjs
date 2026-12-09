@@ -11,7 +11,7 @@ const check=result=>{if(result.error)throw result.error;return result.data};
 export function createProjectLibrary(client,root,kind){
   let folders=[],items=[],trashItems=[],canEdit=false,loaded=false,busy=false,epoch=0,page=0,examples=true,filtersOpen=false;
   let filters={},message="",failed=false,viewTrash=false,favoritesOnly=false,selectMode=false,selectedIds=new Set(),photoView="grid",photoSearchOpen=false;
-  let recovery=null,recoveryTicket=0,autoResumed=new Set();
+  let recovery=null,recoveryBatches=[],recoveryTicket=0,autoResumed=new Set();
   let mapRenderer=null,mapState=null,mapTicket=0;
   const photoCache=createPhotoImageCache(client,LIBRARY_BUCKET);
   const previews=createGalleryPreviews(client,LIBRARY_BUCKET);
@@ -32,7 +32,7 @@ export function createProjectLibrary(client,root,kind){
   function clear(){
     photoLoadObserver?.disconnect();photoLoadObserver=null;photoLimit=photoBatchSize;
     releasePhotoMap();photoCache.clear();previews.clear();mapState=null;epoch++;
-    recovery=null;recoveryTicket++;
+    recovery=null;recoveryBatches=[];recoveryTicket++;
     folders=[];items=[];trashItems=[];canEdit=false;loaded=false;busy=false;
     filters={};page=0;filtersOpen=false;viewTrash=false;favoritesOnly=false;
     selectMode=false;selectedIds.clear();photoSearchOpen=false;
@@ -90,7 +90,7 @@ export function createProjectLibrary(client,root,kind){
     const owner=result.data?.user?.id;
     if(!owner||ticket!==recoveryTicket)return;
     const pending=await listPendingBatches(owner);
-    let next=null;
+    const pendingRecoveries=[];
     for(const queued of pending){
       if(ticket!==recoveryTicket||busy||hasActiveInteraction())return;
       const records=await listQueuedPhotos(queued.id);
@@ -117,11 +117,11 @@ export function createProjectLibrary(client,root,kind){
       }else if(!records.length||counts.waiting===0){
         await deleteBatch(queued.id);continue;
       }
-      next={id:queued.id,state:queued.state,total:queued.total||0,...counts};
-      break;
+      pendingRecoveries.push({id:queued.id,state:queued.state,total:queued.total||0,...counts,
+        project:queued.snapshot?.project||"",location:queued.snapshot?.location||""});
     }
     if(ticket!==recoveryTicket||!root.isConnected||busy||hasActiveInteraction())return;
-    recovery=next;
+    recoveryBatches=pendingRecoveries;recovery=pendingRecoveries[0]||null;
     // Updating a queue badge should never remount the gallery.
     refreshResumeAction();
   }
@@ -1086,7 +1086,7 @@ export function createProjectLibrary(client,root,kind){
     const actions=root.querySelector(".library-gallery-actions");
     if(!actions)return;
     actions.querySelector(".library-resume-photos")?.remove();
-    actions.querySelector(".library-discard-upload")?.remove();
+    actions.querySelectorAll(".library-discard-upload,.library-other-upload").forEach(n=>n.remove());
     if(root.querySelector(".library-batch-form")||!recovery||(recovery.state!=="draft"&&!recovery.waiting))return;
     const label=recovery.state==="draft"?
       "Continue draft"+(recovery.total?" · "+recovery.total:""):
@@ -1098,6 +1098,17 @@ export function createProjectLibrary(client,root,kind){
     if(upload)actions.insertBefore(resume,upload);
     const menu=actions.querySelector(".library-more-menu-items");
     if(menu){
+      for(const batch of recoveryBatches.filter(b=>b.id!==id)){
+        const context=[batch.project,batch.location].filter(Boolean).join(" / ");
+        const other=button(menu,(batch.state==="draft"?"Continue draft":"Resume "+batch.waiting+" photos")+(context?" · "+context:""),()=>{
+          menu.closest("details").open=false;batchUpload(batch.id);
+        });
+        other.classList.add("library-other-upload");
+        const discard=button(menu,"Clear "+(batch.waiting||0)+" unfinished · "+(context||"older batch"),()=>{
+          menu.closest("details").open=false;discardRecovery(batch.id).catch(e=>status(e.message||"Could not clear upload",true));
+        });
+        discard.classList.add("library-discard-upload");
+      }
       const clear=button(menu,"Clear unfinished upload",()=>{
         menu.closest("details").open=false;
         discardRecovery(id).catch(e=>status(e.message||"Could not clear upload",true));
