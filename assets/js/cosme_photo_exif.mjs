@@ -80,12 +80,22 @@ export function captureTimestamp(metadata){
 export async function prepareLibraryImage(file,{maxEdge=1920,quality=0.80}={}){
   // Collect metadata from the supplied camera file before any recompression.
   const metadata=readPhotoExif(await file.slice(0,Math.min(file.size,1024*1024)).arrayBuffer());
-  const mime=file.type||"image/jpeg";
-  const supported=["image/jpeg","image/png","image/webp"].includes(mime);
+  // A picker may provide an empty or incorrect MIME type. Trust the bytes, not its label.
+  const bytes=new Uint8Array(await file.slice(0,32).arrayBuffer());
+  const starts=seq=>seq.every((n,i)=>bytes[i]===n);
+  const ascii=(start,end)=>String.fromCharCode(...bytes.slice(start,end));
+  const mime=starts([255,216,255])?"image/jpeg":
+    starts([137,80,78,71,13,10,26,10])?"image/png":
+    ascii(0,4)==="RIFF"&&ascii(8,12)==="WEBP"?"image/webp":
+    ascii(4,8)==="ftyp"&&/heic|heix|hevc|hevx|mif1|msf1/.test(ascii(8,32))?"image/heic":
+    file.type||"application/octet-stream";
+  const supported=starts([255,216,255])||starts([137,80,78,71,13,10,26,10])||
+    (ascii(0,4)==="RIFF"&&ascii(8,12)==="WEBP");
   let bitmap;
   try{bitmap=await createImageBitmap(file)}catch{
     if(supported)return {file,metadata:{...metadata,original_filename:file.name,original_bytes:file.size,original_mime:mime},dimensions:null,optimized:false};
-    throw Error("This photo format cannot be opened here. Export as JPEG and retry.");
+    const err=Error("Cannot decode this photo on this browser. Export it as JPEG and re-select it.");
+    err.code="PHOTO_FORMAT_RESELECT";throw err;
   }
   const w=bitmap.width,h=bitmap.height;
   const factor=Math.min(1,maxEdge/Math.max(w,h));
