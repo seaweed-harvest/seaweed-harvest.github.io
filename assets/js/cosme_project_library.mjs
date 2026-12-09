@@ -2,7 +2,7 @@ import {createPhotoViewer,createPhotoImageCache,createCaptionDrafts} from "./cos
 import {createGalleryPreviews} from "./cosme_gallery_previews.mjs?v=2";
 import {createQueuedBatch,putBatch,getBatch,listPendingBatches,listQueuedPhotos,putQueuedPhoto,deleteBatch,queueCounts,matchQueuedReplacements} from "./cosme_photo_upload_queue.mjs?v=4";
 import {LIBRARY_BUCKET,PROJECTS,EXAMPLES,filterLibrary,localDateTime,libraryMetadata,validateLibraryFile} from "./cosme_project_library_core.mjs?v=3";
-import {prepareLibraryImage,captureTimestamp} from "./cosme_photo_exif.mjs?v=3";
+import {prepareLibraryImage,captureTimestamp} from "./cosme_photo_exif.mjs?v=4";
 const make=(tag,cls="",text)=>{const n=document.createElement(tag);n.className=cls;if(text!==undefined)n.textContent=text;return n};
 const add=(root,tag,cls,text)=>{const n=make(tag,cls,text);root.append(n);return n};
 const button=(root,text,fn)=>{const b=add(root,"button","metrics-button",text);b.type="button";b.addEventListener("click",fn);return b};
@@ -363,6 +363,7 @@ export function createProjectLibrary(client,root,kind){
     recoveryTicket++;
     const host=root.querySelector(".library-upload-host")||root;
     const form=add(host,"form","library-batch-form");
+    previews.pause();
     // The active panel owns its own counter; do not show another batch in the header.
     refreshResumeAction();
     const head=add(form,"div","library-heading");
@@ -383,8 +384,8 @@ export function createProjectLibrary(client,root,kind){
           await putBatch(queued);
           recovery={id:queued.id,state:"draft",total:queued.total,...queueCounts(entries)};
         }
-        form.remove();
-        if(kind==="photos"){recovery=null;refreshResumeAction();await discoverRecovery().catch(()=>{});}
+        form.remove();previews.resume();
+        if(kind==="photos"){recovery=null;refreshResumeAction();await load();await discoverRecovery().catch(()=>{});}
         if(queued?.state==="draft")status("Draft saved on this device");
       } catch(e) {
         cancel.disabled=false;
@@ -444,7 +445,7 @@ export function createProjectLibrary(client,root,kind){
         const summary="Upload queue cleared · "+waiting+
           " unfinished entries removed · published photos unchanged";
         queued=null;entries=[];recovery=null;
-        form.remove();refreshResumeAction();status(summary);
+        form.remove();previews.resume();refreshResumeAction();status(summary);
         await discoverRecovery().catch(()=>{});
       }catch(err){
         finishPartial.disabled=false;
@@ -603,7 +604,18 @@ export function createProjectLibrary(client,root,kind){
       finally{repairFiles.value="";repairFiles.disabled=false;updateButtons();}
     });
     const formatFailure=err=>err?.code==="PHOTO_FORMAT_RESELECT"||
-      /Photos must be JPG, PNG or WebP|cannot be opened here|Cannot decode this photo/i.test(err?.message||"");
+      /Photos must be JPG, PNG or WebP|cannot be opened here|Cannot decode this photo|Export this photo as JPEG/i.test(err?.message||"");
+    async function recoverLegacyFormat(entry){
+      // Old releases persisted the original HEIC as a prepared JPEG. Reprocess
+      // those bytes once with the upgraded decoder, even if previously marked failed.
+      if(entry.ready||entry.uploaded||!formatFailure({message:entry.lastError})||entry.formatRecoveryVersion===1)return;
+      const source=entry.original||entry.prepared;
+      if(!source?.size)return;
+      try{await source.slice(0,12).arrayBuffer()}catch{return;}
+      entry.original=source;delete entry.prepared;entry.reservation=null;
+      entry.needsReselect=false;entry.lastError="";entry.formatRecoveryVersion=1;
+      await putQueuedPhoto(entry);
+    }
     const unavailableSource=err=>err?.code==="LOCAL_PHOTO_UNAVAILABLE"||
       /object (?:can ?not|cannot) be found here|notfounderror|original photo was not saved|no such file|could not read photo/i.test(err?.message||"");
     const localPhotoError=()=>{
@@ -796,6 +808,7 @@ export function createProjectLibrary(client,root,kind){
         // An iCloud placeholder or a stale IndexedDB File can fail forever.
         // Detect that before spending time on network retries or new reservations.
         for(const entry of entries){
+          await recoverLegacyFormat(entry);
           if(entry.ready||entry.uploaded||entry.needsReselect)continue;
           const source=entry.prepared||entry.original;
           try{
@@ -877,7 +890,7 @@ export function createProjectLibrary(client,root,kind){
             (queued.skipped?" · "+queued.skipped+" duplicates skipped":"")+
             " · "+(elapsed<60?elapsed+"s":Math.floor(elapsed/60)+"m "+String(elapsed%60).padStart(2,"0")+"s");
           queued=null;entries=[];
-          form.remove();busy=false;
+          form.remove();previews.resume();busy=false;
           await load();
           status(summary);
         }
@@ -907,6 +920,7 @@ export function createProjectLibrary(client,root,kind){
         // Prior versions persisted Safari's "object cannot be found here" error
         // without identifying that the local source needed to be re-selected.
         for(const entry of entries){
+          await recoverLegacyFormat(entry);
           if(!entry.ready&&formatFailure({message:entry.lastError})){
             entry.needsReselect=true;
             entry.lastError="Export this photo as JPEG and re-select it (same filename without extension).";
