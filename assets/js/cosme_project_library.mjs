@@ -1,8 +1,8 @@
 import {createPhotoViewer,createPhotoImageCache,createCaptionDrafts} from "./cosme_photo_viewer.mjs?v=6";
 import {createGalleryPreviews} from "./cosme_gallery_previews.mjs?v=2";
-import {createQueuedBatch,putBatch,getBatch,listPendingBatches,listQueuedPhotos,putQueuedPhoto,deleteBatch,queueCounts,matchQueuedReplacements} from "./cosme_photo_upload_queue.mjs?v=3";
+import {createQueuedBatch,putBatch,getBatch,listPendingBatches,listQueuedPhotos,putQueuedPhoto,deleteBatch,queueCounts,matchQueuedReplacements} from "./cosme_photo_upload_queue.mjs?v=4";
 import {LIBRARY_BUCKET,PROJECTS,EXAMPLES,filterLibrary,localDateTime,libraryMetadata,validateLibraryFile} from "./cosme_project_library_core.mjs?v=3";
-import {prepareLibraryImage,captureTimestamp} from "./cosme_photo_exif.mjs?v=2";
+import {prepareLibraryImage,captureTimestamp} from "./cosme_photo_exif.mjs?v=3";
 const make=(tag,cls="",text)=>{const n=document.createElement(tag);n.className=cls;if(text!==undefined)n.textContent=text;return n};
 const add=(root,tag,cls,text)=>{const n=make(tag,cls,text);root.append(n);return n};
 const button=(root,text,fn)=>{const b=add(root,"button","metrics-button",text);b.type="button";b.addEventListener("click",fn);return b};
@@ -363,6 +363,8 @@ export function createProjectLibrary(client,root,kind){
     recoveryTicket++;
     const host=root.querySelector(".library-upload-host")||root;
     const form=add(host,"form","library-batch-form");
+    // The active panel owns its own counter; do not show another batch in the header.
+    refreshResumeAction();
     const head=add(form,"div","library-heading");
     add(head,"h3","","Upload photos");
     let stopRequested=false,queued=null,entries=[],active=0,failedCount=0,errors=[],running=false;
@@ -382,7 +384,7 @@ export function createProjectLibrary(client,root,kind){
           recovery={id:queued.id,state:"draft",total:queued.total,...queueCounts(entries)};
         }
         form.remove();
-        if(kind==="photos")refreshResumeAction();
+        if(kind==="photos"){recovery=null;refreshResumeAction();await discoverRecovery().catch(()=>{});}
         if(queued?.state==="draft")status("Draft saved on this device");
       } catch(e) {
         cancel.disabled=false;
@@ -541,7 +543,8 @@ export function createProjectLibrary(client,root,kind){
       const storedBytes=ready.reduce((n,e)=>n+(e.storedBytes||0),0);
       savings.textContent=sourceBytes?"Photos saved: "+formatMB(sourceBytes)+" original → "+
         formatMB(storedBytes)+" stored ("+Math.round(100*(1-storedBytes/sourceBytes))+"% smaller)":"";
-      errorLine.textContent=errors.slice(0,2).join(" · ")||
+      const persistedErrors=entries.filter(e=>e.lastError&&!e.ready).map(e=>e.originalName+": "+e.lastError);
+      errorLine.textContent=(errors.length?errors:persistedErrors).slice(0,2).join(" · ")||
         (metadataPending?"Checking "+metadataPending+" photo metadata records…":"");
     }
     function updateButtons(){
@@ -581,8 +584,7 @@ export function createProjectLibrary(client,root,kind){
             entry.exif=null;entry.optimized=false;entry.storedBytes=0;
             // A re-exported original may compress differently. Its old pending
             // reservation has a fixed byte size, so request a new one if changed.
-            if(file.size!==Number(entry.originalBytes)&&!entry.uploaded)
-              entry.reservation=null;
+            if(!entry.uploaded)entry.reservation=null;
             entry.originalName=file.name;entry.originalBytes=file.size;
             entry.lastModified=file.lastModified;
             entry.needsReselect=false;entry.lastError="";
@@ -600,6 +602,8 @@ export function createProjectLibrary(client,root,kind){
       }catch(err){repairStatus.textContent="Could not restore photos: "+(err.message||"Try again");}
       finally{repairFiles.value="";repairFiles.disabled=false;updateButtons();}
     });
+    const formatFailure=err=>err?.code==="PHOTO_FORMAT_RESELECT"||
+      /Photos must be JPG, PNG or WebP|cannot be opened here|Cannot decode this photo/i.test(err?.message||"");
     const unavailableSource=err=>err?.code==="LOCAL_PHOTO_UNAVAILABLE"||
       /object (?:can ?not|cannot) be found here|notfounderror|original photo was not saved|no such file|could not read photo/i.test(err?.message||"");
     const localPhotoError=()=>{
@@ -842,6 +846,10 @@ export function createProjectLibrary(client,root,kind){
               failedCount++;
               if(unavailableSource(err)){
                 entry.needsReselect=true;entry.lastError="Re-select this photo on your iPhone";
+              }else if(formatFailure(err)){
+                entry.needsReselect=true;
+                entry.lastError="Export this photo as JPEG and re-select it (same filename without extension).";
+                // Keep local bytes until the user supplies a readable replacement.
               }else entry.lastError=err?.message||"Transfer failed";
               errors.push(entry.originalName+": "+entry.lastError);
               await putQueuedPhoto(entry).catch(()=>{});
@@ -885,6 +893,7 @@ export function createProjectLibrary(client,root,kind){
         running=false;busy=false;
         delete document.body.dataset.cosmePhotoUploading;
         if(form.isConnected)updateButtons();
+        else await discoverRecovery().catch(()=>{});
       }
     }
     form.addEventListener("submit",e=>{e.preventDefault();runUpload().catch(err=>status(err.message,true));});
@@ -898,7 +907,11 @@ export function createProjectLibrary(client,root,kind){
         // Prior versions persisted Safari's "object cannot be found here" error
         // without identifying that the local source needed to be re-selected.
         for(const entry of entries){
-          if(!entry.ready&&unavailableSource({message:entry.lastError})){
+          if(!entry.ready&&formatFailure({message:entry.lastError})){
+            entry.needsReselect=true;
+            entry.lastError="Export this photo as JPEG and re-select it (same filename without extension).";
+            await putQueuedPhoto(entry);
+          }else if(!entry.ready&&unavailableSource({message:entry.lastError})){
             entry.needsReselect=true;
             entry.lastError="Re-select this photo on your iPhone";
             await putQueuedPhoto(entry);
@@ -1060,7 +1073,7 @@ export function createProjectLibrary(client,root,kind){
     if(!actions)return;
     actions.querySelector(".library-resume-photos")?.remove();
     actions.querySelector(".library-discard-upload")?.remove();
-    if(!recovery||(recovery.state!=="draft"&&!recovery.waiting))return;
+    if(root.querySelector(".library-batch-form")||!recovery||(recovery.state!=="draft"&&!recovery.waiting))return;
     const label=recovery.state==="draft"?
       "Continue draft"+(recovery.total?" · "+recovery.total:""):
       "Resume "+recovery.waiting+" photos";
