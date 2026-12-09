@@ -77,7 +77,11 @@ export function captureTimestamp(metadata){
   }
   return {value:null,source:metadata.datetime_original?"camera_local_no_timezone":"missing"};
 }
-export async function prepareLibraryImage(file,{maxEdge=1920,quality=0.80}={}){
+async function decodeHeic(file){
+  const {heicTo}=await import("../vendor/heic-to-1.6.7.mjs");
+  return heicTo({blob:file,type:"bitmap"});
+}
+export async function prepareLibraryImage(file,{maxEdge=1920,quality=0.80,heicDecoder=decodeHeic}={}){
   // Collect metadata from the supplied camera file before any recompression.
   const metadata=readPhotoExif(await file.slice(0,Math.min(file.size,1024*1024)).arrayBuffer());
   // A picker may provide an empty or incorrect MIME type. Trust the bytes, not its label.
@@ -94,8 +98,17 @@ export async function prepareLibraryImage(file,{maxEdge=1920,quality=0.80}={}){
   let bitmap;
   try{bitmap=await createImageBitmap(file)}catch{
     if(supported)return {file,metadata:{...metadata,original_filename:file.name,original_bytes:file.size,original_mime:mime},dimensions:null,optimized:false};
-    const err=Error("Cannot decode this photo on this browser. Export it as JPEG and re-select it.");
-    err.code="PHOTO_FORMAT_RESELECT";throw err;
+    if(mime==="image/heic"||mime==="image/heif"||/\.hei[cf]$/i.test(file.name||"")){
+      let timer,expired=false;
+      try{
+        bitmap=await Promise.race([Promise.resolve().then(()=>heicDecoder(file)).then(result=>{
+          if(expired){result?.close?.();throw Error("HEIC decode timed out");}return result;
+        }),new Promise((_,reject)=>{timer=setTimeout(()=>{expired=true;reject(Error("HEIC decode timed out"));},45000);})]);
+      }catch{/* Keep the source available for repair if the decoder fails. */}
+      finally{clearTimeout(timer);}
+    }
+    if(!bitmap){const err=Error("Cannot decode this photo on this browser. Export it as JPEG and re-select it.");
+      err.code="PHOTO_FORMAT_RESELECT";throw err;}
   }
   const w=bitmap.width,h=bitmap.height;
   const factor=Math.min(1,maxEdge/Math.max(w,h));
