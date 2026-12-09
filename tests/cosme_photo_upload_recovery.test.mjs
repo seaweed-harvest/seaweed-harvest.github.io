@@ -136,14 +136,48 @@ test('unsaved photos can be explicitly skipped without deleting uploaded server 
   assert.ok(start>0&&end>start);
   assert.ok(action.includes('if(!confirm('));
   assert.ok(action.indexOf('if(!confirm(')<action.indexOf('await deleteBatch(queued.id)'));
-  assert.match(action,/form\.remove\(\);refreshResumeAction\(\);status\(summary\)/);
+  assert.match(action,/form\.remove\(\);previews\.resume\(\);refreshResumeAction\(\);status\(summary\)/);
   assert.doesNotMatch(action,/client\.rpc|storage\.from/);
-  assert.match(srcCode,/finishPartial.textContent="Keep "\+queueCounts\(entries\).complete\+" saved · close batch"/);
+  assert.match(srcCode,/finishPartial.textContent="Clear unfinished upload"/);
 });
 test('photo tiles avoid a failing Free-tier transform request',()=>{
   const srcCode=src('../assets/js/cosme_project_library.mjs');
   const tile=srcCode.slice(srcCode.indexOf('  function photoTile('),srcCode.indexOf('  function card('));
-  assert.match(tile,/createSignedUrl\(item\.object_path,60\)/);
+  assert.match(tile,/previews\.register\(img,item\.object_path\)/);
   assert.doesNotMatch(tile,/transform:/);
-  assert.match(tile,/if\(requested\)return;requested=true/);
+  const previews=src("../assets/js/cosme_gallery_previews.mjs");
+  assert.match(previews,/createSignedUrl\(path,300\)/);
+  assert.doesNotMatch(previews,/transform:/);
+  assert.match(previews,/if\(jobs\.has\(path\)\)return/);
+});
+
+
+test('JPEG exports can repair uniquely identified failed HEIC entries',()=>{
+  const entry={key:'a',originalName:'IMG_2592.HEIC',originalBytes:42,needsReselect:true};
+  const file={name:'img_2592.jpg',size:100};
+  assert.equal(matchQueuedReplacements([entry],[file]).matches.length,1);
+  assert.equal(matchQueuedReplacements([entry,{...entry,key:'b'}],[file]).matches.length,0);
+  assert.equal(matchQueuedReplacements([{...entry,ready:true}],[file]).matches.length,0);
+});
+test('old prepared HEIC bytes are recovered once and other batches remain reachable',()=>{
+  const code=src('../assets/js/cosme_project_library.mjs');
+  assert.match(code,/entry\.original=source;delete entry\.prepared/);
+  assert.match(code,/entry\.formatRecoveryVersion===1/);
+  assert.match(code,/await recoverLegacyFormat\(entry\)/);
+  assert.match(code,/pendingRecoveries\.push/);
+  assert.match(code,/recoveryBatches\.filter\(b=>b\.id!==id\)/);
+});
+test('mislabeled HEIC reaches the decoder, then JPEG conversion or explicit repair',async()=>{
+  const {prepareLibraryImage}=await import('../assets/js/cosme_photo_exif.mjs');
+  const bytes=new Uint8Array([0,0,0,24,102,116,121,112,104,101,105,99,0,0,0,0,109,105,102,49]);
+  const file=new File([bytes],'IMG_2592.HEIC',{type:'image/jpeg'});
+  let called=0;
+  const prevBitmap=globalThis.createImageBitmap,prevDocument=globalThis.document;
+  globalThis.createImageBitmap=async()=>{throw Error('unsupported')};
+  globalThis.document={createElement:()=>({getContext:()=>({drawImage(){}}),toBlob:(resolve)=>resolve(new Blob([new Uint8Array([255,216,255,217])],{type:'image/jpeg'}))})};
+  try{
+    const result=await prepareLibraryImage(file,{heicDecoder:async()=>{called++;return {width:120,height:100,close(){}}}});
+    assert.equal(called,1);assert.equal(result.file.type,'image/jpeg');assert.equal(result.file.name,'IMG_2592.jpg');assert.equal(result.metadata.original_mime,'image/heic');
+    await assert.rejects(prepareLibraryImage(file,{heicDecoder:async()=>{throw Error('failed')}}),{code:'PHOTO_FORMAT_RESELECT'});
+  }finally{globalThis.createImageBitmap=prevBitmap;globalThis.document=prevDocument}
 });
