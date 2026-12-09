@@ -114,7 +114,7 @@ test('returning from iPhone Photos and recovery discovery preserve active forms 
   assert.match(src,/root\.querySelector\("\.library-photo-viewer\[open\]"\)/);
   assert.match(src,/if\(busy\|\|hasActiveInteraction\(\)\)return/);
   assert.match(src,/if\(ticket!==epoch\|\|hasActiveInteraction\(\)\)return/);
-  assert.match(src,/if\(!root\.isConnected\|\|busy\|\|hasActiveInteraction\(\)\)return/);
+  assert.match(src,/if\(ticket!==recoveryTicket\|\|!root\.isConnected\|\|busy\|\|hasActiveInteraction\(\)\)return/);
   assert.match(metrics,/!libraries\.photos\.hasActiveInteraction\?\.\(\)/);
 });
 test('selected photos and partial dictated notes are saved as drafts, never auto-uploaded',()=>{
