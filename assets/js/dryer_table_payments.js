@@ -350,7 +350,7 @@ class DryerPaymentsController {
       if (!eligibleIds.has(id)) this.state.selectedDecisionIds.delete(id);
     });
     const approvalKeys = new Set(
-      this.state.activityDays.filter((day) => day.payment_status === "needs_review").map(dayKey)
+      this.state.activityDays.filter((day) => day.payment_status === "needs_review" && day.withdrawal_uncertain !== true).map(dayKey)
     );
     [...this.state.selectedApprovalKeys].forEach((key) => {
       if (!approvalKeys.has(key)) this.state.selectedApprovalKeys.delete(key);
@@ -381,7 +381,7 @@ class DryerPaymentsController {
 
   renderSummary() {
     const needsReview = this.state.activityDays.filter(
-      (day) => day.payment_status === "needs_review"
+      (day) => day.payment_status === "needs_review" && day.withdrawal_uncertain !== true
     ).length;
     const approvedDays = this.state.activityDays.filter(
       (day) => this.isAvailableDay(day)
@@ -452,7 +452,7 @@ class DryerPaymentsController {
     const selectable = this.isAvailableDay(day);
     const reserved = this.reviewForDay(day);
     const selected = selectable && this.state.selectedDecisionIds.has(decisionId);
-    const needsApproval = day.payment_status === "needs_review";
+    const needsApproval = day.payment_status === "needs_review" && day.withdrawal_uncertain !== true;
     const approvalSelected = needsApproval && this.state.selectedApprovalKeys.has(dayKey(day));
     const paid = day.payment_status === "paid";
     const locked = paid || Boolean(reserved) || day.withdrawal_uncertain === true;
@@ -695,7 +695,7 @@ class DryerPaymentsController {
 
 
   renderApprovalToolbar() {
-    const pending = this.state.activityDays.filter((day) => day.payment_status === "needs_review");
+    const pending = this.state.activityDays.filter((day) => day.payment_status === "needs_review" && day.withdrawal_uncertain !== true);
     const selected = pending.filter((day) => this.state.selectedApprovalKeys.has(dayKey(day)));
     if (!this.els.dryerApprovalToolbar) return;
     this.els.dryerApprovalToolbar.hidden = pending.length === 0;
@@ -718,7 +718,7 @@ class DryerPaymentsController {
 
   selectAllApprovals() {
     if (this.state.approving) return;
-    const pending = this.state.activityDays.filter((day) => day.payment_status === "needs_review");
+    const pending = this.state.activityDays.filter((day) => day.payment_status === "needs_review" && day.withdrawal_uncertain !== true);
     const allSelected = pending.length > 0 && pending.every((day) =>
       this.state.selectedApprovalKeys.has(dayKey(day))
     );
@@ -738,7 +738,7 @@ class DryerPaymentsController {
   async approveSelectedDays() {
     if (this.state.approving || this.state.withdrawing) return;
     const days = this.state.activityDays.filter((day) =>
-      day.payment_status === "needs_review" && this.state.selectedApprovalKeys.has(dayKey(day))
+      day.payment_status === "needs_review" && day.withdrawal_uncertain !== true && this.state.selectedApprovalKeys.has(dayKey(day))
     );
     if (!days.length) return;
 

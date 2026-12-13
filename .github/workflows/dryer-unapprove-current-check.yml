@@ -6,7 +6,7 @@ on:
       - 'dryer_table_records.html'
       - 'docs/drafts/dryer_payment_unapprove_harvest.sql'
       - 'tests/dryer_unapprove_current.test.mjs'
-      - 'tests/fixtures/dryer_unapprove_*.sql'
+      - 'tests/fixtures/dryer_unapprove_*'
       - '.github/workflows/dryer-unapprove-current-check.yml'
 permissions:
   contents: read
@@ -40,6 +40,8 @@ jobs:
           python3 tests/dryer_table_payment_logic_test.py
       - name: Disposable PostgreSQL withdrawal and guarded payment routes
         run: |
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "create database dryer_unapprove_test"
           for file in tests/fixtures/dryer_unapprove_schema.sql docs/drafts/dryer_payment_unapprove_harvest.sql tests/fixtures/dryer_unapprove_acceptance.sql; do
-            psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$file"
+            psql -h 127.0.0.1 -U postgres -d dryer_unapprove_test -v ON_ERROR_STOP=1 -f "$file"
           done
+          python3 tests/fixtures/dryer_unapprove_concurrency.py dryer_unapprove_test
