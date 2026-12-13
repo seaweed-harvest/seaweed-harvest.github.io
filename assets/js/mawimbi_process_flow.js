@@ -73,6 +73,7 @@ function bindEvents() {
   els.mawimbiDuplicateForm.addEventListener("submit", duplicateCapture);
   els.mawimbiAddStageForm.addEventListener("submit", addStage);
   els.mawimbiStageForm.addEventListener("submit", saveStageRevision);
+  els.mawimbiStageForm.addEventListener("keydown", submitMinorStageRevisionOnEnter);
   els.mawimbiStageRevisionSelect.addEventListener("change", () => renderStageRevision(els.mawimbiStageRevisionSelect.value));
   els.mawimbiAddVariableRow.addEventListener("click", () => addVariableRow());
   els.mawimbiAddEquipmentRow.addEventListener("click", () => addEquipmentRow());
@@ -636,6 +637,17 @@ async function saveStageRevision(event) {
     await loadWorkspace();
     els.mawimbiStageDialog.close();
   } catch (error) { setDialogStatus(form, error.message, true); }
+}
+
+function submitMinorStageRevisionOnEnter(event) {
+  if (event.key !== "Enter" || event.isComposing || event.target?.tagName !== "INPUT") return;
+  if (["button", "submit", "reset", "checkbox", "radio", "file", "hidden"].includes(event.target.type)) return;
+  // Never allow the first (major) submit button to become an implicit save.
+  event.preventDefault();
+  const minorSaveButton = event.currentTarget.querySelector('button[name="version_change"][value="minor"]');
+  if (!event.repeat && minorSaveButton && !minorSaveButton.disabled) {
+    event.currentTarget.requestSubmit(minorSaveButton);
+  }
 }
 
 function collectVariableRows() {

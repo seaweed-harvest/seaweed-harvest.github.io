@@ -128,3 +128,15 @@
 @media(max-width:370px){
   .project-library .library-map-count{max-width:112px;overflow:hidden;text-overflow:ellipsis}
 }
+
+/* Wrap controls on narrow screens; distinguish site fallback and mixed groups. */
+.project-library .library-map-floating{flex-wrap:wrap}
+.project-library .library-map-count{display:flex;flex-direction:column;white-space:normal;max-width:100%;line-height:1.25}
+.project-library .library-map-detail-count{font-size:.67rem;font-weight:400}
+.project-library .library-map-jump{border:1px solid #d9e8e2;border-radius:20px;background:#fffffff2;color:#244f46;font:inherit;font-size:.77rem;min-height:35px;padding:5px 10px;cursor:pointer}
+.project-library .library-map-jump:disabled{opacity:.55;cursor:default}
+.project-library .library-map-pin.is-site{border:2px dashed #456e61}
+.project-library .library-map-pin.is-mixed{border:2px dashed #805d30}
+.project-library .library-map-location-badge{position:absolute;right:3px;top:3px;z-index:1;background:#fff;color:#244f46;border-radius:4px;padding:2px 4px;font-size:.64rem;font-weight:700}
+.project-library .library-map-sheet-photo .library-map-position-label{font-weight:700}
+@media(max-width:650px){.project-library .library-map-count{flex-basis:100%;max-width:100%}.project-library .library-map-jump{font-size:.7rem;min-height:33px}.project-library .library-map-floating{max-width:calc(100% - 18px)}}

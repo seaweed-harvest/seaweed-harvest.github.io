@@ -104,3 +104,25 @@ export function clusterPhotoPositions(located,project,radius=86){
       group[0].label:"Photo group"
   }));
 }
+
+/** Browse actual camera positions near a known community. Radius is a map
+ * navigation aid, not a classification of farm/raft membership. */
+export function photosNearSite(located,siteKey,radiusKm=3){
+  const site=SITES.find(s=>s.key===siteKey);
+  if(!site||!Number.isFinite(radiusKm)||radiusKm<=0)return [];
+  const rad=n=>n*Math.PI/180;
+  return located.filter(p=>{
+    if(p.source==="site")return p.siteKey===siteKey;
+    if(p.source!=="gps"||!valid(p.lat,p.lng))return false;
+    const a=Math.sin(rad(p.lat-site.lat)/2)**2+
+      Math.cos(rad(site.lat))*Math.cos(rad(p.lat))*Math.sin(rad(p.lng-site.lng)/2)**2;
+    return 6371*2*Math.asin(Math.sqrt(Math.min(1,a)))<=radiusKm;
+  });
+}
+export function mapPhotoCounts(visible,total=visible){
+  const {located,unmapped}=photosWithPositions(visible);
+  return {visible:visible.length,total:total.length,
+    located:located.length,unmapped:unmapped.length,
+    visibleGps:located.filter(p=>p.source==="gps").length,
+    totalGps:photosWithPositions(total).located.filter(p=>p.source==="gps").length};
+}
