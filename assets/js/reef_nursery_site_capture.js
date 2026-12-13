@@ -1,7 +1,7 @@
 import { authClient, currentProfile, currentSession, setupAccountControls } from "./auth_client.js?v=25";
 import { populateAppSidebar, setupAppNavigation } from "./app_navigation.js?v=20261015b";
 import { formatWeightPerLine } from "./reef_nursery_site_capture_math.js?v=1";
-import { mkwiroRaftDisplayLabel } from "./reef_mkwiro_raft_labels.js?v=2";
+import { reefSiteDisplayLabel } from "./reef_mkwiro_raft_labels.js?v=3";
 import { createSampleStagePhotoController } from "./reef_sample_rope_stage_photos.js?v=1";
 import { connectionErrorMessage, isConnectionError, readWithDeadline } from "./connection_status.js";
 
@@ -1457,8 +1457,7 @@ function siteByCode(siteCode) {
 }
 
 function siteLabel(site) {
-  return mkwiroRaftDisplayLabel(site.site_code, site.site_name)
-    || `${site.site_code} (${site.site_name})`;
+  return reefSiteDisplayLabel(site.site_code, site.site_name);
 }
 
 function validatedSampleVisit(rows = collectSampleRopeRows()) {

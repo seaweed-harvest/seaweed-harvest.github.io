@@ -166,7 +166,7 @@ assert.equal(mkwiroRaftDisplayLabel("MK-SF1/R1", "Shore Farm 1"), "Shore C");
 assert.equal(mkwiroRaftDisplayLabel("MK-SF2/R2", "Shore Farm 2"), "Shore A");
 assert.equal(mkwiroRaftDisplayLabel("MK-SF3/R3", "Shore Farm 3"), "Shore B");
 assert.equal(mkwiroRaftDisplayLabel("TB-R1", "Prototype"), null);
-assert.match(source, /mkwiroRaftDisplayLabel\(site\.site_code, site\.site_name\)/);
+assert.match(source, /reefSiteDisplayLabel\(site\.site_code, site\.site_name\)/);
 const recordsSource = fs.readFileSync("assets/js/reef_seaweed_records_page.js", "utf8");
 assert.match(recordsSource, /nurserySiteDisplayLabel\(record\.site_code, record\.site_name\)/);
 assert.match(recordsSource, /nurserySiteDisplayLabel\(register\.site_code \|\| code, register\.site_name\)/);

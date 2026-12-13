@@ -6,7 +6,7 @@ import {
   initDryingLanguage,
   t,
   tableLabel
-} from "./dryer_table_language.js?v=6";
+} from "./dryer_table_language.js?v=7-capture-ui";
 import { baysForPhase, sameBaySelection } from "./dryer_table_levels.js?v=1";
 
 const $ = (id) => document.getElementById(id);
@@ -355,7 +355,7 @@ function bindEvents() {
   els.rememberEnumerator.addEventListener("change", updateRememberedEnumerator);
   [els.enumeratorName, els.enumeratorId].forEach((control) => {
     control.addEventListener("input", () => {
-      if (els.rememberEnumerator.checked) saveRememberedEnumerator();
+      if (control === els.enumeratorName && els.rememberEnumerator.checked) saveRememberedEnumerator();
       if (control === els.enumeratorId && !els.recordsRaId.value.trim()) {
         els.recordsRaId.value = control.value;
       }
@@ -537,9 +537,10 @@ function loadRememberedEnumerator() {
     return;
   }
   els.rememberEnumerator.checked = true;
-  if (!els.enumeratorName.value) els.enumeratorName.value = saved.name || "";
-  if (!els.enumeratorId.value) els.enumeratorId.value = saved.id || "";
-  if (!els.recordsRaId.value) els.recordsRaId.value = els.enumeratorId.value || saved.id || "";
+  if (!els.enumeratorName.value) els.enumeratorName.value = typeof saved.name === "string" ? saved.name : "";
+  // Never restore device-wide RA IDs; retain an explicit/restored draft ID.
+  if (!els.recordsRaId.value) els.recordsRaId.value = els.enumeratorId.value;
+  saveRememberedEnumerator();
 }
 
 function updateRememberedEnumerator() {
@@ -556,8 +557,7 @@ function updateRememberedEnumerator() {
 function saveRememberedEnumerator() {
   try {
     localStorage.setItem(CONFIG.enumeratorStorageKey, JSON.stringify({
-      name: els.enumeratorName.value.trim(),
-      id: els.enumeratorId.value.trim()
+      name: els.enumeratorName.value.trim()
     }));
   } catch {
     // The form remains usable when device storage is unavailable.
@@ -784,6 +784,8 @@ function renderActiveRecordBanner() {
 
 function renderBatchBaySelectors() {
   CAPTURE_PHASES.forEach((phase) => {
+    const warning = $(`${phase}BayWarning`);
+    if (warning && !warning.hidden) setCaptureBayWarning(phase, !state.selectedBays[phase].length);
     const container = captureElement(phase, "BaySelector");
     container.replaceChildren();
     for (let bayNumber = 1; bayNumber <= state.bayCount; bayNumber += 1) {
@@ -2041,6 +2043,13 @@ function applyReweighPhotoResult(reweighId, result) {
   });
 }
 
+function setCaptureBayWarning(phase, visible) {
+  const warning = $(`${phase}BayWarning`);
+  if (!warning) return;
+  warning.hidden = !visible;
+  warning.textContent = visible ? t("capture.selectAtLeastOneBay") : "";
+}
+
 async function saveBatchCapture(phase) {
   if (state.submitting) return;
   if (!pendingActionIs("capture", phase)) {
@@ -2048,6 +2057,8 @@ async function saveBatchCapture(phase) {
     return;
   }
   const bayNumbers = [...state.selectedBays[phase]];
+  setCaptureBayWarning(phase, !bayNumbers.length);
+  if (!bayNumbers.length) return;
   const validationMessage = validateBatchCapture(phase, bayNumbers);
   if (validationMessage) {
     setStatus(validationMessage, "error");
@@ -2615,6 +2626,7 @@ function resetForNewRecord({ scroll = true } = {}) {
   state.recordsStatusError = recordsStatusError;
   loadRememberedEnumerator();
   els.saveStatus.textContent = "";
+  CAPTURE_PHASES.forEach(phase => setCaptureBayWarning(phase, false));
   renderAll();
   renderRecords();
   if (scroll) window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
