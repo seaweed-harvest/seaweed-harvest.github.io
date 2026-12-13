@@ -1,4 +1,4 @@
-import {photosWithPositions,clusterPhotoPositions} from "./cosme_photo_map_core.mjs?v=1";
+import {photosWithPositions,clusterPhotoPositions,photosNearSite,mapPhotoCounts} from "./cosme_photo_map_core.mjs?v=2";
 
 let leafletReady=null;
 const THUMBNAIL_SECONDS=90;
@@ -27,30 +27,44 @@ function el(tag,cls="",text){
   if(text!==undefined)n.textContent=text;
   return n;
 }
-export async function createPhotoMap({client,host,photos,bucket,onOpen,initialView,onViewChange}){
-  const {located,unmapped}=photosWithPositions(photos);
+export async function createPhotoMap({client,host,photos,totalPhotos=photos,bucket,onOpen,initialView,onViewChange}){
+  const {located}=photosWithPositions(photos);
+  const totals=mapPhotoCounts(photos,totalPhotos);
+  const initialGpsOnly=initialView?.gpsOnly===true;
   const panel=el("div","library-map-wrap");
   const canvas=el("div","library-map-canvas");
   canvas.setAttribute("aria-label","Project photo locations");
   panel.append(canvas);
   const floating=el("div","library-map-floating");
-  const count=el("span","library-map-count",located.length+" on map");
+  const count=el("span","library-map-count");
+  count.setAttribute("role","status");
+  const shownCount=el("span","library-map-visible-count");
+  const detailCount=el("span","library-map-detail-count",`${totals.visibleGps} / ${totals.totalGps} GPS photos · ${totals.visible} / ${totals.total} visible`);
+  count.append(shownCount,detailCount);
+  shownCount.textContent=located.length+" on map";
   floating.append(count);
   const gps=el("button","library-map-gps-filter","GPS only");
-  gps.type="button";gps.setAttribute("aria-pressed","false");
+  gps.type="button";gps.setAttribute("aria-pressed",String(initialGpsOnly));
   floating.append(gps);
   const fit=el("button","library-map-fit","⌗");
   fit.type="button";fit.title="Fit all photo locations";
   fit.setAttribute("aria-label","Fit photo locations");
   floating.append(fit);
+  const jumps=new Map();
+  for(const [key,label] of [["mkwiro","Mkwiro"],["tumbe","Tumbe"]]){
+    const control=el("button","library-map-jump",label);
+    control.type="button";control.title=`Fit visible photo locations within 3 km of ${label}`;
+    jumps.set(key,{control,label});floating.append(control);
+  }
   panel.append(floating);
   const sheet=el("div","library-map-sheet");
   sheet.hidden=true;panel.append(sheet);
   host.append(panel);
   if(!located.length){
     canvas.append(el("div","library-map-empty","No photos with a map location yet"));
-    count.textContent="0 on map";
+    shownCount.textContent="0 on map";
     gps.disabled=true;fit.disabled=true;
+    for(const {control} of jumps.values())control.disabled=true;
     return {destroy(){panel.remove()},getView(){return initialView||null}};
   }
   let L;
@@ -70,7 +84,7 @@ export async function createPhotoMap({client,host,photos,bucket,onOpen,initialVi
     attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
   }).addTo(map);
   const layer=L.layerGroup().addTo(map);
-  let gpsOnly=false,closed=false,raf=0;
+  let gpsOnly=initialGpsOnly,closed=false,raf=0;
   const thumbCache=new Map();
   const signed=async item=>{
     const cached=thumbCache.get(item.id);
@@ -115,13 +129,15 @@ export async function createPhotoMap({client,host,photos,bucket,onOpen,initialVi
       const image=el("img");image.alt="";
       entry.append(image);
       entry.append(el("span","",p.item.title));
+      entry.append(el("span","library-map-position-label",p.label));
+      if(p.item.asset)entry.append(el("span","",p.item.asset));
       entry.addEventListener("click",()=>{closeSheet();onOpen(p.item)});
       images.append(entry);loadImage(image,p.item);
     }
     sheet.append(images);sheet.hidden=false;
   }
-  function fitToPhotos(){
-    const shown=gpsOnly?located.filter(p=>p.source==="gps"):located;
+  const visiblePositions=()=>gpsOnly?located.filter(p=>p.source==="gps"):located;
+  function fitToPhotos(shown=visiblePositions()){
     if(!shown.length)return;
     if(shown.length===1){map.setView([shown[0].lat,shown[0].lng],14);return}
     map.fitBounds(L.latLngBounds(shown.map(p=>[p.lat,p.lng])),{
@@ -131,13 +147,18 @@ export async function createPhotoMap({client,host,photos,bucket,onOpen,initialVi
   function paint(){
     if(closed)return;
     layer.clearLayers();
-    const shown=gpsOnly?located.filter(p=>p.source==="gps"):located;
-    count.textContent=shown.length+" on map"+(unmapped.length?" · "+unmapped.length+" unplaced":"");
+    const shown=visiblePositions();
+    shownCount.textContent=shown.length+" on map"+(totals.unmapped?" · "+totals.unmapped+" unplaced":"");
+    for(const [key,{control,label}] of jumps){
+      const n=photosNearSite(shown,key).length;
+      control.textContent=`${label} (${n})`;control.disabled=n===0;
+    }
     if(!shown.length){closeSheet();return}
     const groups=clusterPhotoPositions(shown,p=>map.latLngToContainerPoint([p.lat,p.lng]),92);
     for(const group of groups){
       const representative=group.photos[0].item;
-      const face=el("div","library-map-pin"+(group.source==="site"?" is-site":""));
+      const face=el("div","library-map-pin"+(group.source==="site"?" is-site":group.source==="mixed"?" is-mixed":""));
+      if(group.source!=="gps")face.append(el("span","library-map-location-badge",group.source==="site"?"Site":"Mixed"));
       const img=el("img");img.alt="";
       face.append(img);
       if(group.photos.length>1)face.append(el("span","library-map-pin-count",String(group.photos.length)));
@@ -160,11 +181,11 @@ export async function createPhotoMap({client,host,photos,bucket,onOpen,initialVi
   };
   map.on("zoomend",()=>{
     closeSheet();
-    onViewChange?.({lat:map.getCenter().lat,lng:map.getCenter().lng,zoom:map.getZoom()});
+    onViewChange?.({lat:map.getCenter().lat,lng:map.getCenter().lng,zoom:map.getZoom(),gpsOnly});
     schedule();
   });
   map.on("moveend",()=>{
-    onViewChange?.({lat:map.getCenter().lat,lng:map.getCenter().lng,zoom:map.getZoom()});
+    onViewChange?.({lat:map.getCenter().lat,lng:map.getCenter().lng,zoom:map.getZoom(),gpsOnly});
     schedule();
   });
   gps.addEventListener("click",()=>{
@@ -172,15 +193,19 @@ export async function createPhotoMap({client,host,photos,bucket,onOpen,initialVi
     closeSheet();fitToPhotos();schedule();
   });
   fit.addEventListener("click",()=>{closeSheet();fitToPhotos();schedule()});
+  for(const [key,{control}] of jumps)control.addEventListener("click",()=>{
+    closeSheet();fitToPhotos(photosNearSite(visiblePositions(),key));schedule();
+  });
   if(initialView&&Number.isFinite(initialView.lat)&&Number.isFinite(initialView.lng)&&
     Number.isFinite(initialView.zoom)){
     map.setView([initialView.lat,initialView.lng],initialView.zoom,{animate:false});
-  }else fitToPhotos();
+  }else if(visiblePositions().length)fitToPhotos();
+  else fitToPhotos(located);
   requestAnimationFrame(()=>{if(!closed){map.invalidateSize();paint()}});
   return {
     refresh(){if(!closed){map.invalidateSize();schedule()}},
     getView(){if(closed)return null;const center=map.getCenter();
-      return {lat:center.lat,lng:center.lng,zoom:map.getZoom()};},
+      return {lat:center.lat,lng:center.lng,zoom:map.getZoom(),gpsOnly};},
     destroy(){if(closed)return;closed=true;cancelAnimationFrame(raf);closeSheet();map.remove();panel.remove()}
   };
 }

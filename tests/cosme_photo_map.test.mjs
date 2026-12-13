@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {photoPosition,photosWithPositions,clusterPhotoPositions} from "../assets/js/cosme_photo_map_core.mjs";
+import {photoPosition,photosWithPositions,clusterPhotoPositions,photosNearSite,mapPhotoCounts} from "../assets/js/cosme_photo_map_core.mjs";
 const read=p=>readFileSync(new URL(p,import.meta.url),"utf8");
 
 test("camera GPS is exact and overrides the Mkwiro site fallback",()=>{
@@ -56,7 +56,33 @@ test("map uses existing Leaflet assets, protected links and the shared gallery f
   assert.doesNotMatch(map,/innerHTML|getPublicUrl|navigator\.geolocation/);
   assert.match(gallery,/\["map","Map"\]/);
   assert.match(gallery,/photos:visible/);
-  assert.match(gallery,/!mapMode&&visible\.length>pageSize/);
+  assert.match(gallery,/!mapMode&&visible\.length>photoLimit/);
   assert.match(css,/library-map-pin-count/);
   assert.match(css,/library-map-sheet/);
+});
+
+test("near-site jumps use actual GPS, preserve coordinates and respect supplied filters",()=>{
+ const samples=[
+  {id:"mk",location:"Mkwiro",asset:"Raft A",photo_metadata:{gps:{latitude:-4.67943,longitude:39.39882}}},
+  {id:"tb",location:"Tumbe",asset:"Raft B",photo_metadata:{gps:{latitude:-4.46465,longitude:39.50539}}},
+  {id:"fallback",location:"Mkwiro",asset:"Off-bottom A"},
+  {id:"contradictory",location:"Mkwiro",photo_metadata:{gps:{latitude:-4.46465,longitude:39.50539}}},
+  {id:"unknown",location:"Unknown"}
+ ];
+ const original=JSON.stringify(samples);
+ const {located}=photosWithPositions(samples);
+ assert.deepEqual(photosNearSite(located,"mkwiro").map(p=>p.item.id),["mk","fallback"]);
+ assert.deepEqual(photosNearSite(located,"tumbe").map(p=>p.item.id),["tb","contradictory"]);
+ assert.deepEqual(photosNearSite(located.filter(p=>p.source==="gps"),"mkwiro").map(p=>p.item.id),["mk"]);
+ assert.deepEqual(mapPhotoCounts(samples.slice(0,1),samples),{visible:1,total:5,located:1,unmapped:0,visibleGps:1,totalGps:3});
+ assert.equal(JSON.stringify(samples),original);
+});
+test("map count and navigation remain separate from grid pagination",()=>{
+ const map=read("../assets/js/cosme_photo_map.mjs");
+ const gallery=read("../assets/js/cosme_project_library.mjs");
+ assert.match(gallery,/photos:visible,totalPhotos:activeItems/);
+ assert.match(gallery,/releasePhotoMap\(\);mapState=null;draw\(\)/);
+ assert.match(map,/photosNearSite\(visiblePositions\(\),key\)/);
+ assert.match(map,/gpsOnly:|,gpsOnly/);
+ assert.match(map,/library-map-location-badge/);
 });
