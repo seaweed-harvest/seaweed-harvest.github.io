@@ -31,6 +31,7 @@ declare
   v_profile jsonb;
   v_decision public.seaweed_drying_activity_day_decisions%rowtype;
 begin
+  if auth.uid() is null then raise exception 'Authentication required' using errcode='42501'; end if;
   v_profile := private.seaweed_harvest_cosme_finance_owner_profile(p_account_access_token);
   if p_decision_id is null or p_expected_approved_at is null then
     raise exception 'Choose an approved activity day and refresh before trying again.';
@@ -126,7 +127,7 @@ begin
     v_snapshot := private.seaweed_drying_activity_day_snapshot($new$)
       ,('public.create_authenticated_seaweed_drying_payment_review(text,uuid,uuid[])'::regprocedure,
        $old$ loop
-    v_snap:=private.seaweed_drying_activity_day_snapshot($old$,
+   v_snap:=private.seaweed_drying_activity_day_snapshot($old$,
        $new$ loop
     if not v_decision.approval_active then
       raise exception 'Activity day is not approved. Review and approve it before generating a payment review.';

@@ -455,7 +455,7 @@ class DryerPaymentsController {
     const needsApproval = day.payment_status === "needs_review";
     const approvalSelected = needsApproval && this.state.selectedApprovalKeys.has(dayKey(day));
     const paid = day.payment_status === "paid";
-    const locked = paid || Boolean(reserved);
+    const locked = paid || Boolean(reserved) || day.withdrawal_uncertain === true;
     const stale = day.source_changed_since_approval === true;
     const workValue = day.qualifies
       ? nonNegativeInteger(day.contract_amount_kes)
@@ -832,7 +832,7 @@ class DryerPaymentsController {
     const row = button.closest("[data-payment-day-row]");
     const day = row && this.dayByDecisionId(row.dataset.decisionId);
     if (!day || day.approval_active !== true || !day.approved_at ||
-        day.payment_status === "paid" || this.reviewForDay(day)) return;
+        day.payment_status === "paid" || day.withdrawal_uncertain === true || this.reviewForDay(day)) return;
     if (!window.confirm(`Unapprove ${formatDateKey(day.activity_date)}? This returns the day to Needs review and retains the amounts. No payment will be changed.`)) return;
     this.state.withdrawing = true;
     button.disabled = true;
@@ -858,7 +858,11 @@ class DryerPaymentsController {
     } catch (error) {
       // A transport failure is uncertain. Remove the selection and refresh;
       // do not retry or claim that the withdrawal did not occur.
+      day.withdrawal_uncertain = true;
       this.state.selectedDecisionIds.delete(String(day.decision_id));
+      this.state.selectedApprovalKeys.delete(dayKey(day));
+      this.renderSummary();
+      this.renderActivityDays();
       await this.loadWorkspace();
       setStatus(this.els.dryerPaymentActivityStatus, error?.message || String(error), "error");
     } finally {
@@ -879,7 +883,7 @@ class DryerPaymentsController {
         && candidate.activity_date === row.dataset.activityDate
       )
     );
-    if (!day || day.payment_status === "paid" || this.reviewForDay(day)) return;
+    if (!day || day.payment_status === "paid" || day.withdrawal_uncertain === true || this.reviewForDay(day)) return;
 
     const workInput = row.querySelector("[data-payment-work-input]");
     const phoneSelect = row.querySelector("[data-payment-phone-select]");
@@ -1361,6 +1365,7 @@ class DryerPaymentsController {
 function isSelectableDay(day) {
   return Boolean(
     day?.decision_id
+    && day?.withdrawal_uncertain !== true
     && day?.approval_active !== false
     && day?.payment_status === "approved_unpaid"
     && day?.source_changed_since_approval !== true
