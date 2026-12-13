@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Nursery - Seaweed Records - Seaweed Harvest</title>
+  <link rel="stylesheet" href="./assets/css/ag.css">
+  <style>
+    .reef-seaweed-records-heading {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .reef-seaweed-records-heading h2 { margin-bottom: 4px; }
+    .reef-seaweed-records-toolbar {
+      display: grid;
+      grid-template-columns: minmax(240px, 1fr) auto auto;
+      gap: 10px;
+      align-items: end;
+      margin-bottom: 14px;
+    }
+    .reef-seaweed-records-toolbar label { min-width: 0; }
+    .reef-seaweed-records-toolbar input { width: 100%; }
+    .reef-seaweed-records-table td { vertical-align: top; }
+    .reef-record-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .reef-delete-record-button {
+      color: #9f3528;
+      border-color: #dfb0aa;
+      background: #fff;
+    }
+    .reef-delete-record-button:hover {
+      color: #7e251b;
+      border-color: #ca857b;
+      background: #fff7f5;
+    }
+    .reef-record-kind {
+      display: inline-flex;
+      align-items: center;
+      min-height: 24px;
+      padding: 2px 8px;
+      border: 1px solid #cfe0dd;
+      border-radius: 999px;
+      background: #f3faf8;
+      color: #245c56;
+      font-size: .78rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .reef-record-kind.is-sample { background: #fff7ed; border-color: #f1cda7; color: #9a4e0b; }
+    .reef-record-kind.is-legacy { background: #f5f5f5; border-color: #d9d9d9; color: #555; }
+    .reef-record-detail {
+      margin-top: 16px;
+      border-top: 1px solid var(--border, #d3e2df);
+      padding-top: 16px;
+    }
+    .reef-record-detail[hidden] { display: none; }
+    .reef-record-detail-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .reef-record-detail-head h3 { margin: 0; }
+    .reef-detail-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .reef-detail-grid > div {
+      border: 1px solid #dce9e7;
+      border-radius: 8px;
+      padding: 10px;
+      background: #fbfefd;
+    }
+    .reef-detail-grid span,
+    .reef-detail-grid strong { display: block; }
+    .reef-detail-grid span {
+      color: #55736f;
+      font-size: .74rem;
+      text-transform: uppercase;
+    }
+    .reef-detail-grid strong { margin-top: 3px; }
+    .reef-detail-section { margin-top: 12px; }
+    .reef-detail-section h4 { margin: 0 0 4px; }
+    .reef-detail-section p { margin: 0; }
+    .reef-sample-detail-table input { min-width: 0; }
+    .reef-pair-shortcuts { display:flex; flex-direction:column; gap:8px; margin:0 0 16px; }
+    .reef-pair-shortcuts > strong { font-size:.86rem; color:#3e6762; }
+    .reef-pair-shortcuts > small { color:#56746c; }
+    .reef-site-select-groups { display:flex; flex-wrap:wrap; gap:10px; }
+    .reef-site-select-groups fieldset { margin:0; border:1px solid #d3e4df; border-radius:8px; padding:7px 10px; display:flex; gap:12px; flex-wrap:wrap; }
+    .reef-site-select-groups legend { font-size:.76rem; font-weight:700; color:#3a6861; padding:0 4px; }
+    .reef-site-select-groups label { display:flex; align-items:center; gap:5px; font-size:.83rem; cursor:pointer; }
+    .reef-site-select-groups input, [data-select-reef-record] { accent-color:#247c72; cursor:pointer; }
+    .reef-seaweed-records-table tr:has(input[data-select-reef-record]:checked) { background:#edf8f4; }
+    .reef-selected-records-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,500px),1fr)); gap:16px; align-items:start; }
+    .reef-selected-record-card { min-width:0; padding:12px; border:1px solid #d0e1df; border-radius:10px; background:#fff; }
+    .reef-selected-record-card-heading { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px; }
+    .reef-selected-record-card-heading h4 { margin:0; color:#23544e; font-size:1rem; }
+    .reef-selected-record-card-heading button { flex-shrink:0; }
+    .reef-selected-record-card .reef-sample-comparison-card { border:0; padding:0; }
+    .reef-selected-record-card .reef-detail-grid { grid-template-columns: repeat(auto-fit,minmax(145px,1fr)); }
+    .reef-pair-description { margin:0 0 14px; }
+    .reef-sample-pair-grid { display:grid; grid-template-columns: minmax(0,1fr); gap:16px; }
+    .reef-sample-pair-grid.is-paired { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .reef-sample-comparison-card { min-width:0; border:1px solid #cfe0dd; border-radius:10px; padding:12px; background:#fff; }
+    .reef-sample-comparison-head { margin-bottom:12px; }
+    .reef-sample-comparison-head h4 { color:#214c48; margin:7px 0 4px; font-size:1rem; }
+    .reef-sample-comparison-head .field-hint { margin:0; }
+    .reef-sample-empty-note { background:#f5f8f7; padding:8px 10px; border-radius:6px; font-size:.82rem; margin:0 0 10px; color:#516e69; }
+    .reef-sample-card-table-wrap { max-width:100%; overflow-x:auto; }
+    .reef-sample-card-table-wrap table { min-width:640px; font-size:.78rem; }
+    .reef-register-stage-heading { min-width:86px; vertical-align:top; }
+    .reef-register-stage-heading > span { display:block; }
+    .reef-register-stage-heading small { display:block; margin-top:5px; font-weight:500; color:#5c736e; font-size:.68rem; line-height:1.2; white-space:normal; }
+    .reef-sample-card-table-wrap td { white-space:nowrap; }
+    .reef-rope-photo-gallery { border-top:1px solid #d5e6e0; margin-top:18px; padding-top:14px; }
+    .reef-rope-photo-gallery h5 { font-size:1rem; margin:0 0 10px; color:#214d45; }
+    .reef-rope-photo-gallery h6 { margin:12px 0 7px; font-size:.83rem; color:#416b62; }
+    .reef-rope-photo-thumbnails { display:flex; gap:12px; flex-wrap:wrap; }
+    .reef-rope-photo-thumbnails a { display:flex; flex-direction:column; width:148px; color:#32665a; text-decoration:none; }
+    .reef-rope-photo-thumbnails img { width:148px; height:110px; object-fit:cover; border-radius:6px; border:1px solid #d2e5dc; }
+    .reef-rope-photo-thumbnails small { margin-top:4px; font-size:.73rem; }
+
+    @media (max-width: 1350px) { .reef-sample-pair-grid.is-paired { grid-template-columns:minmax(0,1fr); } }
+    .reef-records-tabs { display:flex; gap:8px; border-bottom:1px solid #d2e3df; margin:0 0 18px; padding-bottom:7px; }
+    .reef-records-tabs button { border:1px solid #d2e3df; background:#fff; color:#386d66; font-weight:700; border-radius:7px; padding:9px 14px; }
+    .reef-records-tabs button.is-active { background:#e8f4f0; border-color:#91c1b7; color:#16564e; }
+    #reefRecordsListPanel[hidden], #reefSampleRopeDataTabPanel[hidden] { display:none; }
+    .reef-selected-records-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; align-items:start; }
+    .reef-selected-record-card { width:100%; box-sizing:border-box; }
+    .reef-selected-record-card .reef-sample-comparison-head h4 { display:none; }
+    .reef-sample-comparison-head { margin-bottom:8px; }
+    .reef-register-date-row th { color:#52766f; font-size:.72rem; font-weight:600; background:#f4f9f7; border-top:0; white-space:normal; }
+    .reef-rope-data-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:end; margin-bottom:12px; }
+    .reef-rope-data-toolbar > label { flex:1 1 280px; }
+    .reef-rope-data-toolbar > label input { display:block; width:100%; }
+    .reef-rope-site-filter { position:relative; border:1px solid #c9e0da; border-radius:8px; padding:8px 11px; min-width:110px; }
+    .reef-rope-site-filter summary { cursor:pointer; user-select:none; font-weight:650; }
+    .reef-rope-site-filter-menu { position:absolute; right:0; top:calc(100% + 5px); z-index:25; width:min(420px, calc(100vw - 50px)); max-height:min(420px, 62vh); overflow:auto; padding:12px; background:#fff; border:1px solid #b8d5cd; border-radius:9px; box-shadow:0 8px 22px rgba(17,59,52,.18); }
+    .reef-rope-site-filter-actions { display:flex; gap:8px; margin-bottom:10px; }
+    .reef-rope-site-choices { display:flex; flex-direction:column; gap:9px; }
+    .reef-rope-site-choices label { display:flex; gap:9px; align-items:flex-start; line-height:1.35; font-size:.82rem; cursor:pointer; }
+    .reef-rope-site-choices input { accent-color:#27816f; margin-top:3px; flex-shrink:0; }
+    .reef-rope-site-header-filter { margin-left:5px; border:1px solid #a5d1c2 !important; border-radius:4px; padding:2px 5px !important; }
+    .reef-rope-heat-cell { border-radius:2px; font-weight:600; }
+    .reef-rope-heat-legend { display:flex; align-items:center; flex-wrap:wrap; gap:9px 14px; font-size:.77rem; color:#47645b; margin-top:10px; }
+    .reef-rope-heat-legend span { display:inline-flex; gap:5px; align-items:center; }
+    .reef-rope-heat-legend i { display:inline-block; width:18px; height:13px; border:1px solid #d3d9d6; border-radius:3px; }
+    .reef-rope-heat-legend .reef-heat-low { background:hsl(0 68% 88%); }
+    .reef-rope-heat-legend .reef-heat-middle { background:hsl(60 68% 88%); }
+    .reef-rope-heat-legend .reef-heat-high { background:hsl(120 68% 88%); }
+    .reef-rope-heat-legend small { flex-basis:100%; font-size:.72rem; }
+    .reef-rope-column-picker { position:relative; border:1px solid #c9e0da; border-radius:8px; padding:8px 11px; }
+    .reef-rope-column-picker summary { cursor:pointer; user-select:none; font-weight:650; }
+    .reef-rope-column-list { display:grid; grid-template-columns:repeat(2,minmax(160px,1fr)); gap:8px 14px; margin:10px 0; }
+    .reef-rope-column-list label { display:flex; align-items:center; gap:6px; font-size:.8rem; }
+    .reef-rope-flat-wrap { max-width:100%; overflow-x:auto; }
+    .reef-rope-flat-table { min-width:900px; font-size:.83rem; }
+    .reef-rope-flat-table th button { padding:4px; background:none; border:0; font:inherit; font-weight:700; color:inherit; cursor:pointer; text-align:left; white-space:nowrap; }
+    .reef-rope-flat-table th[aria-sort="ascending"], .reef-rope-flat-table th[aria-sort="descending"] { background:#e2f4ee; }
+    .reef-rope-flat-table td { white-space:nowrap; }
+    .reef-records-tabs button[hidden] {display:none!important;}
+    .reef-growth-kpis { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:10px 0 20px; }
+    .reef-growth-kpi { background:#f2f8f6;border:1px solid #cfe1dc;border-radius:10px;padding:12px;display:grid;gap:4px; }
+    .reef-growth-kpi span { font-size:.8rem;color:#42655e; }
+    .reef-growth-kpi strong { font-size:1.25rem;color:#11675b;font-variant-numeric:tabular-nums; }
+    .reef-growth-toolbar {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:14px 0;}
+    .reef-growth-toolbar label {display:flex;align-items:center;gap:9px;}
+    .reef-growth-table-wrap {overflow-x:auto;max-width:100%;}
+    .reef-growth-table {min-width:660px;}
+    .reef-growth-pair {border:1px solid #d1e2dd;border-radius:10px;padding:12px 14px;margin:12px 0;display:grid;gap:8px;}
+    .reef-growth-pair small,.reef-growth-note {color:#49665f;font-size:.83rem;line-height:1.45;}
+    .reef-growth-bar-row {display:grid;grid-template-columns:65px minmax(80px,1fr) 105px;align-items:center;gap:10px;font-size:.8rem;}
+    .reef-growth-bar-row b {text-align:right;font-variant-numeric:tabular-nums;}
+    .reef-growth-bar-track {height:16px;border-radius:4px;background:#eaf0ee;overflow:hidden;}
+    .reef-growth-bar {height:100%;display:block;border-radius:4px;background:#177f74;}
+    .reef-growth-bar.shore {background:#b37a43;}
+    @media (max-width:600px) {.reef-growth-kpis {grid-template-columns:repeat(2,minmax(0,1fr));}.reef-growth-bar-row{grid-template-columns:50px minmax(60px,1fr) 88px;gap:5px;}}
+    @media (max-width:600px) { .reef-rope-column-list { grid-template-columns:1fr; } }
+    @media (max-width: 900px) {
+      .reef-seaweed-records-toolbar { grid-template-columns: 1fr; }
+      .reef-detail-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Seaweed Harvest">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./favicon.ico" sizes="any">
+  <link rel="icon" href="./assets/images/seaweed-harvest-icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/images/seaweed-harvest-apple-touch-icon.png">
+  <script type="module" src="./assets/js/pwa_bootstrap.js"></script>
+</head>
+<body class="admin-console-page form-record-ledgers-page reef-seaweed-records-page" data-auth-pending>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <div><p class="eyebrow">Seaweed aggregation</p><h1>Records</h1></div>
+      <div class="header-actions admin-header-controls">
+        <nav class="app-nav" aria-label="Main navigation">
+          <a href="./reef_nursery.html?tab=seaweed">Seaweed Data Collection</a>
+          <a href="./home.html">Home</a>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-shell admin-shell admin-layout">
+    <aside id="reefSeaweedRecordsSidebar" class="admin-sidebar" aria-label="Application menu"></aside>
+    <section class="admin-content">
+      <section class="panel admin-page-section form-ledger-panel">
+        <div class="reef-seaweed-records-heading">
+          <div>
+            <h2>Nursery - Seaweed Records</h2>
+            <p class="field-hint">Seaweed site captures and Sample Rope Registers.</p>
+          </div>
+          <button id="reloadReefSeaweedRecords" class="icon-button refresh-records-button" type="button" aria-label="Refresh seaweed records" title="Refresh">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15.2 6.5L3 16"></path><path d="M3 21v-5h5"></path><path d="M3 12A9 9 0 0 1 18.2 5.5L21 8"></path><path d="M21 3v5h-5"></path></svg>
+          </button>
+        </div>
+
+        <div class="reef-records-tabs" role="tablist" aria-label="Seaweed Records sections">
+          <button id="reefRecordsListTab" class="is-active" type="button" role="tab" aria-selected="true" aria-controls="reefRecordsListPanel">Records</button>
+          <button id="reefSampleRopeDataTab" type="button" role="tab" aria-selected="false" aria-controls="reefSampleRopeDataTabPanel">Sample Rope Data</button>
+           <button id="reefNurseryAnalysisTab" type="button" role="tab" aria-selected="false" aria-controls="reefNurseryAnalysisPanel" hidden>Analysis</button>
+        </div>
+        <section id="reefRecordsListPanel" role="tabpanel" aria-labelledby="reefRecordsListTab">
+        <div class="reef-seaweed-records-toolbar">
+          <label>Search
+            <input id="reefSeaweedRecordsSearch" type="search" placeholder="Record, location, site, species or recorder" autocomplete="off">
+          </label>
+          <button id="searchReefSeaweedRecords" type="button">Search</button>
+          <button id="clearReefSeaweedRecordsSearch" type="button">Clear</button>
+        </div>
+
+        <p class="field-hint">Tick the records you want to view. You can compare several at once.</p>
+
+        <div class="responsive-table-wrap">
+          <table class="management-table admin-data-table reef-seaweed-records-table">
+            <thead>
+              <tr>
+                <th scope="col">Show</th>
+                <th>Type</th>
+                <th>Record</th>
+                <th>Date</th>
+                <th>Location / Site</th>
+                <th>Species</th>
+                <th>Details</th>
+                <th>Updated</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="reefSeaweedRecordRows">
+              <tr><td colspan="9" class="empty-state">Loading seaweed records...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="reef-records-pagination">
+          <button id="previousReefSeaweedRecords" type="button">Previous</button>
+          <span id="reefSeaweedRecordsPage">0 records</span>
+          <button id="nextReefSeaweedRecords" type="button">Next</button>
+        </div>
+        <p id="reefSeaweedRecordsStatus" class="admin-status" aria-live="polite"></p>
+
+        <article id="reefSeaweedRecordDetail" class="reef-record-detail" hidden>
+          <div class="reef-record-detail-head">
+            <h3 id="reefSeaweedRecordDetailTitle">Selected records</h3>
+            <button id="closeReefSeaweedRecordDetail" type="button">Clear selection</button>
+          </div>
+          <p id="reefSeaweedRecordDetailStatus" class="admin-status" aria-live="polite"></p>
+          <div id="reefSeaweedRecordDetailContent"></div>
+        </article>
+        </section>
+
+        <section id="reefSampleRopeDataTabPanel" role="tabpanel" aria-labelledby="reefSampleRopeDataTab" hidden>
+          <div class="reef-rope-data-toolbar">
+            <label>Search rope data
+              <input id="reefSampleRopeDataSearch" type="search" placeholder="Site, rope number, species or location" autocomplete="off">
+            </label>
+            <details id="reefSampleRopeSiteFilter" class="reef-rope-site-filter">
+              <summary id="reefSampleRopeSiteFilterLabel">Sites · All</summary>
+              <div class="reef-rope-site-filter-menu">
+                <div class="reef-rope-site-filter-actions">
+                  <button id="reefSampleRopeSitesAll" type="button">Select all</button>
+                  <button id="reefSampleRopeSitesNone" type="button">Clear</button>
+                </div>
+                <div id="reefSampleRopeSiteChoices" class="reef-rope-site-choices" aria-label="Filter Sample Rope sites">
+                  <span class="field-hint">Sites will appear when data loads.</span>
+                </div>
+              </div>
+            </details>
+            <details class="reef-rope-column-picker">
+              <summary>Columns</summary>
+              <div id="reefSampleRopeDataColumns" class="reef-rope-column-list" aria-label="Choose columns"></div>
+              <button id="resetReefSampleRopeDataColumns" type="button">Reset to default</button>
+            </details>
+            <button id="reloadReefSampleRopeData" type="button">Refresh data</button>
+          </div>
+          <p id="reefSampleRopeDataStatus" class="admin-status" role="status" aria-live="polite"></p>
+          <div class="responsive-table-wrap reef-rope-flat-wrap">
+            <table class="management-table admin-data-table reef-rope-flat-table">
+              <thead><tr id="reefSampleRopeDataHead"></tr></thead>
+              <tbody id="reefSampleRopeDataBody"><tr><td class="empty-state">Open this tab to load Sample Rope Data.</td></tr></tbody>
+            </table>
+          </div>
+          <p class="field-hint">Click Site ▾ or use Sites to include or exclude individual locations; use Columns to show or hide fields. Click a column heading to sort. No records are changed here.</p>
+          <div class="reef-rope-heat-legend" aria-label="Row-relative R plus S weight colours">
+            <strong>R+S weights within each rope:</strong>
+            <span><i class="reef-heat-low" aria-hidden="true"></i> Lower</span>
+            <span><i class="reef-heat-middle" aria-hidden="true"></i> Middle</span>
+            <span><i class="reef-heat-high" aria-hidden="true"></i> Higher</span>
+            <small>Initial/Wk 2/Wk 4/Wk 6 compared within each row; Rope Weight excluded. Missing weights stay uncoloured; a single saved weight or equal weights use yellow.</small>
+          </div>
+        </section>
+        <section id="reefNurseryAnalysisPanel" role="tabpanel" aria-labelledby="reefNurseryAnalysisTab" hidden>
+          <h3>Offshore Nursery · Growth Analysis</h3>
+          <p class="field-hint">Live Mkwiro raft versus off-bottom comparisons, site coverage and Tumbe follow-up status.</p>
+          <div id="reefNurseryAnalysisResults" aria-live="polite">Open Analysis to load current nursery measurements.</div>
+        </section>
+      </section>
+    </section>
+  </main>
+
+  <script type="module" src="./assets/js/reef_seaweed_records_page.js?v=12"></script>
+</body>
+</html>

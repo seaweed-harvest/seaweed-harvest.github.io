@@ -1,0 +1,21 @@
+.stock-photo-preview { display:flex; flex-wrap:wrap; gap:12px; margin:8px 0 0; }
+.stock-photo-thumbnail { width:142px; height:142px; max-width:44%; object-fit:cover; border-radius:10px; border:1px solid var(--border, #ccd); }
+.stock-photo-gallery { display:flex; flex-wrap:wrap; gap:12px; margin:16px 0; }
+.stock-photo-gallery a { display:inline-flex; }
+.stock-photo-gallery img { width:min(260px, 44vw); height:200px; object-fit:cover; border-radius:10px; }
+.stock-photo-helper { color:var(--text-muted,#666); font-size:.9rem; }
+
+/* Keep empty preview/status elements from creating blank rows below photo controls. */
+.form-record-page .stock-photo-field { gap: 8px; padding-bottom: 0; }
+.stock-photo-field .stock-photo-preview:empty,
+.stock-photo-field #packingPhotoStatus:empty,
+.form-record-page .stock-photo-preview:empty { display: none; }
+.stock-photo-field #packingPhotoStatus { margin: 0; }
+
+/* Process Record: full-width camera/gallery buttons, compact six-photo previews. */
+.form-record-page .process-photo-field { grid-template-columns: minmax(0, 1fr) !important; gap: 8px; padding-bottom: 0; }
+.process-photo-field .stock-photo-preview:empty { display: none; }
+.process-photo-field #processPhotoHint { margin: 0; }
+.process-photo-card { margin: 0; max-width: 160px; min-width: 0; font-size: .75rem; }
+.process-photo-card figcaption { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-muted, #666); }
+.process-photo-card .danger-text-action { padding: 4px 0; }

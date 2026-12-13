@@ -1,15 +1,16 @@
 import { currentAccessToken, requireAggregatorAccess, setupAccountControls } from "./auth_client.js?v=25";
 import { populateAppSidebar, setupAppNavigation } from "./app_navigation.js?v=15";
-import { DRYING_FORM_CONFIG } from "./dryer_table_config.js?v=2";
-import { fetchDryerEventPhotos } from "./dryer_photo_client.js?v=1";
+import { DRYING_FORM_CONFIG } from "./dryer_table_config.js?v=5";
+import { fetchDryerEventPhotos } from "./dryer_photo_client.js?v=3";
 import { openPhotoUrlPreview } from "./photo_viewer.js?v=2";
 
-const RPC_NAME = "list_authenticated_seaweed_drying_ledger";
+const RPC_NAME = "list_authenticated_seaweed_drying_ledger_with_reweighs";
 const KENYA_TIME_ZONE = "Africa/Nairobi";
 
 const state = {
   profile: null,
   bayRows: [],
+  reweighEvents: [],
   observations: [],
   activeTab: "all",
   expandedGroups: new Set(),
@@ -168,7 +169,7 @@ async function loadRecords() {
       method: "POST",
       headers: {
         apikey: DRYING_FORM_CONFIG.supabaseAnonKey,
-        Authorization: `Bearer ${DRYING_FORM_CONFIG.supabaseAnonKey}`,
+        Authorization: `Bearer ${accountToken}`,
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
@@ -181,13 +182,14 @@ async function loadRecords() {
     }
     const data = await response.json();
     state.bayRows = Array.isArray(data?.bay_rows) ? data.bay_rows : [];
+    state.reweighEvents = Array.isArray(data?.reweigh_events) ? data.reweigh_events : [];
     state.observations = Array.isArray(data?.observations) ? data.observations : [];
     populateTableFilters();
     renderAllRecords();
     renderObservations();
   } catch (error) {
     const message = error?.message || String(error);
-    els.dryerRecordRows.innerHTML = emptyRow(10, `Unable to load dryer records. ${message}`);
+    els.dryerRecordRows.innerHTML = emptyRow(11, `Unable to load dryer records. ${message}`);
     els.dryerObservationRows.innerHTML = emptyRow(5, `Unable to load observations. ${message}`);
     setStatus(els.dryerRecordsStatus, message, "error");
     setStatus(els.dryerObservationsStatus, message, "error");
@@ -216,7 +218,7 @@ function renderAllRecords() {
   const rows = filteredBayRows();
   renderSummary(rows);
   if (!rows.length) {
-    els.dryerRecordRows.innerHTML = emptyRow(10, "No dryer bay records match these filters.");
+    els.dryerRecordRows.innerHTML = emptyRow(11, "No dryer bay records match these filters.");
     setStatus(els.dryerRecordsStatus, "0 rows");
     return;
   }
@@ -227,6 +229,7 @@ function renderAllRecords() {
   groups.forEach((group) => {
     const expanded = state.expandedGroups.has(group.storageKey);
     html.push(groupHeaderRow(group, expanded));
+    if (group.mode === "event") html.push(groupContextRow(group, expanded));
     group.rows.forEach((row) => html.push(bayRowMarkup(row, group.storageKey, expanded)));
   });
   els.dryerRecordRows.innerHTML = html.join("");
@@ -371,11 +374,73 @@ function groupHeaderRow(group, expanded) {
     : escapeHtml(formatPhotoCount(photoCount));
   const toggleLabel = `${expanded ? "Collapse" : "Expand"} ${group.label}`;
   return `<tr class="table-total-row dryer-group-header" data-dryer-group-header>
-    <th colspan="10" scope="rowgroup">
+    <th colspan="11" scope="rowgroup">
       <button class="icon-button" type="button" data-dryer-group-toggle data-dryer-group-key="${escapeAttribute(group.storageKey)}" aria-expanded="${expanded ? "true" : "false"}" aria-label="${escapeAttribute(toggleLabel)}" title="${escapeAttribute(toggleLabel)}"><span data-dryer-group-marker aria-hidden="true">${expanded ? "▾" : "▸"}</span></button>
       <strong>${escapeHtml(group.label)}</strong> — ${escapeHtml(formatInteger(group.rows.length))} bays · ${escapeHtml(formatKg(wet))} kg loaded · ${escapeHtml(formatKg(dry))} kg unloaded · ${escapeHtml(formatInteger(drying))} drying · ${escapeHtml(formatInteger(complete))} complete · ${photoSummary}
     </th>
   </tr>`;
+}
+
+function groupContextRow(group, expanded) {
+  const first = group.rows[0] || {};
+  const submissionId = group.rows.find((row) => row.submission_id)?.submission_id || "";
+  const observation = state.observations.find((row) => row.submission_id === submissionId) || {};
+  const reweighs = state.reweighEvents
+    .filter((event) => event.submission_id === submissionId)
+    .sort((a, b) => Date.parse(a.reweigh_at) - Date.parse(b.reweigh_at));
+  const fields = [
+    ["Configuration", formatDryingConfiguration(first.drying_configuration)],
+    ["Reweighs", reweighs.length ? String(reweighs.length) : ""],
+    ["General observation", observation.general_observations],
+    ["Working well", observation.working_well],
+    ["Not working", observation.not_working]
+  ].filter(([, value]) => String(value || "").trim());
+
+  const content = fields.length
+    ? fields.map(([label, value]) => `<div class="dryer-run-summary-item"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join("")
+    : '<div class="dryer-run-summary-item"><span>Run details</span><strong>—</strong></div>';
+
+  const measurements = reweighs.map((event) => {
+    const bays = Array.isArray(event.bays) ? event.bays : [];
+    const total = bays.reduce((sum, bay) => sum + (optionalNumber(bay.weight_kg) || 0), 0);
+    const weights = bays.map((bay) => `Bay ${escapeHtml(bay.bay_number)}: ${escapeHtml(formatMeasuredKg(bay.weight_kg))} kg`).join(" · ");
+    return `<div class="dryer-reweigh-measurement">
+      <strong>${escapeHtml(formatDateTime(event.reweigh_at))} EAT</strong>
+      ${weatherPill("Weather", event.weather)}
+      <span>${escapeHtml(formatMeasuredKg(total))} kg total across ${bays.length} ${bays.length === 1 ? "bay" : "bays"}</span>
+      <span>${weights}</span>
+      ${event.notes ? `<span>${escapeHtml(event.notes)}</span>` : ""}
+    </div>`;
+  }).join("");
+
+  return `<tr class="dryer-run-summary-row" data-dryer-group-row="${escapeAttribute(group.storageKey)}"${expanded ? "" : " hidden"}>
+    <td colspan="11"><div class="dryer-run-summary-grid">${content}</div>${measurements ? `<div class="dryer-reweigh-list"><h4>Intermediate measurements</h4>${measurements}</div>` : ""}</td>
+  </tr>`;
+}
+
+function formatDryingConfiguration(value) {
+  const labels = {
+    cover_open_back_open: "Cover Up / Back Open",
+    cover_down_back_closed: "Cover Down / Back Closed",
+    cover_down_back_open: "Cover Down / Back Open"
+  };
+  return labels[String(value || "")] || String(value || "").replaceAll("_", " ");
+}
+
+function weatherObservationMarkup(row) {
+  const loading = weatherPill("Load", row.loading_weather);
+  const unloading = weatherPill("Unload", row.unloading_weather);
+  if (!loading && !unloading) return "—";
+  return `<div class="dryer-weather-observations">${loading || '<span class="dryer-weather-missing">Load: —</span>'}${unloading || '<span class="dryer-weather-missing">Unload: —</span>'}</div>`;
+}
+
+function weatherPill(phase, value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw) return "";
+  const labels = { sunny: "Sunny", cloudy: "Cloudy", rainy: "Rainy", mixed: "Mixed" };
+  const label = labels[raw] || raw.replace(/\b\w/g, (letter) => letter.toUpperCase());
+  const css = ["sunny", "cloudy", "rainy", "mixed"].includes(raw) ? raw : "other";
+  return `<span class="dryer-weather-pill dryer-weather-${css}"><small>${escapeHtml(phase)}</small> ${escapeHtml(label)}</span>`;
 }
 
 function bayRowMarkup(row, groupKey, expanded) {
@@ -389,6 +454,7 @@ function bayRowMarkup(row, groupKey, expanded) {
     <td>${escapeHtml(formatOptionalKg(row.unloading_weight_kg))}</td>
     <td>${escapeHtml(formatWeightLoss(row.weight_loss_pct))}</td>
     <td>${escapeHtml(formatDryingMinutes(row.drying_minutes))}</td>
+    <td>${weatherObservationMarkup(row)}</td>
     <td>${bayPhotoMarkup(row)}</td>
   </tr>`;
 }
@@ -667,6 +733,11 @@ function formatKg(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return "0";
   return number.toLocaleString("en-GB", { minimumFractionDigits: number % 1 === 0 ? 0 : 1, maximumFractionDigits: 2 });
+}
+
+function formatMeasuredKg(value) {
+  const number = optionalNumber(value);
+  return number === null ? "-" : number.toLocaleString("en-GB", { maximumFractionDigits: 3 });
 }
 
 function formatWeightLoss(value) {

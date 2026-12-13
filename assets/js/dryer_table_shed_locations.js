@@ -1,4 +1,4 @@
-import { DRYING_FORM_CONFIG as CONFIG } from "./dryer_table_config.js?v=2";
+import { DRYING_FORM_CONFIG as CONFIG } from "./dryer_table_config.js?v=5";
 
 export const LEGACY_DRYER_SHED_CODE = "bati-dryer-shed";
 export const DRYER_SHED_TABLES = Object.freeze([
@@ -19,6 +19,20 @@ export const DRYER_SHED_TABLES = Object.freeze([
   Object.freeze({
     value: "bati-dryer-shed-t3",
     label: "Dryer Shed - T3",
+    stationUid: "ST-0102",
+    bayCount: 1,
+    noConfiguration: true
+  }),
+  Object.freeze({
+    value: "bati-dryer-shed-t4",
+    label: "Dryer Shed - T4",
+    stationUid: "ST-0102",
+    bayCount: 1,
+    noConfiguration: true
+  }),
+  Object.freeze({
+    value: "bati-dryer-shed-t5",
+    label: "Dryer Shed - T5",
     stationUid: "ST-0102",
     bayCount: 1,
     noConfiguration: true
@@ -211,8 +225,8 @@ function prepareConfigurationOption() {
 }
 
 function localizedLocationLabel(value) {
-  const suffix = value.endsWith("t1") ? "T1" : value.endsWith("t2") ? "T2" : "T3";
-  return `${isSwahili() ? "Banda la Kukaushia" : "Dryer Shed"} - ${suffix}`;
+  const tableNumber = String(value || "").match(/-t(\d+)$/i)?.[1] || "";
+  return `${isSwahili() ? "Banda la Kukaushia" : "Dryer Shed"} - T${tableNumber}`;
 }
 
 function isSwahili() {

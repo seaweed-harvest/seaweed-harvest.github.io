@@ -27,12 +27,44 @@ const permissionDefinitions = [
   ["can_manage_users", "Invite and edit users", "View user emails and manage non-admin accounts."],
   ["can_manage_organisation_permissions", "Manage organisation permissions", "Choose which forms, records and tools are available to organisations you administer. Requires access to at least two organisations."],
   ["can_manage_admin_users", "Add or edit admin users", "Grant or change administrator access, except the protected owner."],
-  ["can_view_user_activity", "View recent activity", "View login and administrator action history. The page shows the newest 20 events."],
-  ["can_view_notifications", "View notification content", "Includes recipient names, masked phone numbers, message text and delivery history."],
-  ["can_manage_notifications", "Manage notification delivery", "Retry or cancel messages and perform notification operations that may incur costs."],
-  ["can_manage_sms_settings", "Configure SMS settings", "Change SMS provider mode, cost limits, retries and balance settings."],
-  ["can_manage_green_space", "Manage Green Space ledger", "View, edit, publish, unpublish and delete Green Space records only. This does not grant access to other Sandbox forms."]
+  ["can_view_user_activity", "View recent activity", "View login and administrator action history. The page shows the newest 20 events."]
 ];
+
+// Invitation templates only: existing account permissions are never rewritten.
+const inviteAccessProfiles = {
+  collection: {
+    role: "field_collector",
+    label: "Collection entry, records and corrections",
+    permissions: ["can_submit_collection", "can_view_dashboard", "can_view_data", "can_edit_collections"],
+    forms: ["form_intake_collection"]
+  },
+  operations: {
+    role: "field_collector",
+    label: "Collection, stock, processing, water sampling and operations",
+    permissions: [
+      "can_access_admin", "can_submit_collection", "can_view_dashboard", "can_view_registry",
+      "can_edit_registry", "can_view_map", "can_view_data", "can_edit_collections",
+      "can_view_finance", "can_manage_pricing", "can_export_data"
+    ],
+    forms: ["form_intake_collection", "form_stock_record", "form_process_record", "form_site_water_samples"]
+  },
+  manager: {
+    role: "company_admin",
+    label: "Organisation management and operational oversight",
+    forms: ["form_intake_collection", "form_stock_record", "form_process_record", "form_site_water_samples"]
+  },
+  registry: {
+    role: "registry_admin",
+    label: "Farmer registry and operational records",
+    forms: ["form_intake_collection"]
+  },
+  viewer: {
+    role: "read_only_auditor",
+    label: "Read-only dashboard and collection records",
+    permissions: ["can_access_admin", "can_view_dashboard", "can_view_registry", "can_view_map", "can_view_data"],
+    forms: ["form_intake_collection"]
+  }
+};
 
 const permissionDependencies = [
   ["can_edit_registry", "can_view_registry"],
@@ -40,8 +72,7 @@ const permissionDependencies = [
   ["can_manage_pricing", "can_view_finance"],
   ["can_manage_admin_users", "can_manage_users"],
   ["can_manage_organisation_permissions", "can_manage_users"],
-  ["can_view_user_activity", "can_manage_users"],
-  ["can_manage_notifications", "can_view_notifications"]
+  ["can_view_user_activity", "can_manage_users"]
 ];
 
 const roleLabels = {
@@ -52,7 +83,6 @@ const roleLabels = {
   community_viewer: "Community viewer",
   farmer_viewer: "Farmer",
   read_only_auditor: "Read-only auditor",
-  green_space_teacher: "Green Space teacher",
   platform_user: "Platform application user",
   system_admin: "System admin"
 };
@@ -64,15 +94,10 @@ const organisationCapabilityDefinitions = {
     ["form_stock_record", "3. Stock Record", "BioStim stock form and connected stock records."],
     ["form_process_record", "4. Process Record", "Processing form and connected process records."],
     ["form_reef_nursery", "Reef Nursery", "COSME nursery form, photos and connected records."],
-    ["form_dryer_table", "Dryer Table", "COSME dryer form and the connected Station dataset."],
-    ["form_green_space", "Green Space Log", "Green Space project form, map, photos and reflection records."]
+    ["form_dryer_table", "Dryer Table", "COSME dryer form and the connected Station dataset."]
   ],
   tools: [
-    ["tool_qr_tags", "QR code tags", "Generate and print QR identification tags.", "development"],
-    ["tool_sms", "Text messaging", "SMS configuration and delivery tools.", "development"],
-    ["tool_form_builder", "Form builder", "Configure form fields, grades and seaweed types.", "development"],
-    ["tool_pricing", "Pricing matrix", "Set organisation pricing rules."],
-    ["tool_notifications", "Notifications", "View and manage notification delivery."]
+    ["tool_pricing", "Pricing matrix", "Set organisation pricing rules."]
   ]
 };
 
@@ -86,9 +111,13 @@ const state = {
   organisationPermissionAccess: null,
   organisationPermissions: null,
   applicationTesters: [],
+  tideScopeOrganisations: [],
+  tideScopeError: "",
+  editingTideScope: null,
   actor: null,
   editingUser: null,
-  editingApplicationAccess: null
+  editingApplicationAccess: null,
+  editingMcpUser: null
 };
 const els = {};
 const pendingPasswordResetUserKey = "seaweed-pending-password-reset-user";
@@ -97,7 +126,7 @@ document.addEventListener("DOMContentLoaded", init);
 
 async function init() {
   [
-    "reloadUsers", "inviteUserForm", "inviteEmail", "invitePhone", "inviteName", "inviteRole",
+    "reloadUsers", "inviteUserForm", "inviteEmail", "invitePhone", "inviteName", "inviteRole", "inviteAccessProfile", "inviteProfileSummary",
     "inviteCommunity", "inviteFarmerIdField", "inviteFarmerId", "inviteTemporaryPasswordField", "inviteTemporaryPassword", "inviteAggregators", "inviteDailySummaryFieldset", "inviteDailySummaries", "inviteFormAccessFieldset", "inviteFormAccess", "invitePermissions", "inviteDashboardPreferences", "inviteStatus", "userDirectoryRows",
     "userEditorPanel", "closeUserEditor", "editUserForm", "editUserId", "editUserEmail",
     "editUserName", "editUserRole", "editUserStatus", "editUserCommunity", "editFarmerIdField", "editFarmerId", "editAggregators", "editDailySummaryFieldset", "editDailySummaries", "editFormAccessFieldset", "editFormAccess", "editPermissions", "editDashboardPreferences",
@@ -117,12 +146,19 @@ async function init() {
     "applicationInviteExpiryField", "applicationInviteExpiry", "applicationInviteStatus",
     "applicationTesterCount", "applicationTesterRows", "applicationTesterStatus",
     "editApplicationAccessFieldset", "editApplicationAccess", "saveApplicationAccess",
-    "editApplicationAccessStatus", "saveUser"
+    "editApplicationAccessStatus", "saveUser",
+    "inviteTideAccess", "tideOrganisationPanel", "tideOrganisationRows", "tideOrganisationStatus",
+    "editScopedTideFieldset", "editScopedTideAccess", "saveScopedTideAccess", "editScopedTideStatus",
+    "mcpAccessPanel", "mcpAccessAccount", "mcpAccessEnabled", "mcpAccessOrganisations",
+    "closeMcpAccess", "saveMcpAccess", "mcpAccessStatus"
   ].forEach((id) => { els[id] = document.getElementById(id); });
 
   const access = await requireAdminAccess("can_manage_users");
   if (!access) return;
   state.actor = access.profile || await currentProfile(true);
+  if (state.actor?.app_role !== "system_admin" && !state.actor?.can_manage_admin_users) {
+    els.inviteAccessProfile.querySelector('option[value="manager"]')?.remove();
+  }
   els.userActivityPanel.hidden = !canViewUserActivity();
   els.applicationUsersPanel.hidden = !canManageApplicationAccess();
   els.editApplicationAccessFieldset.hidden = !canManageApplicationAccess();
@@ -131,13 +167,17 @@ async function init() {
   buildPermissionInputs(els.editPermissions, "edit");
   buildEditRoleOptions();
   bindEvents();
-  applyRolePreset("invite", els.inviteRole.value);
-  renderDashboardInputs("invite", els.inviteRole.value);
+  applyInviteAccessProfile();
   configureFarmerRoleFields("invite");
   configureInviteContactMode();
   configureApplicationInviteDuration();
-  await loadPageData();
-  await resumePasswordResetLink();
+  try {
+    await loadPageData();
+    await resumePasswordResetLink();
+  } finally {
+    // The admin shell leaves Users hidden until its own async bootstrap finishes.
+    document.body.removeAttribute("data-auth-pending");
+  }
 }
 
 function bindEvents() {
@@ -147,11 +187,16 @@ function bindEvents() {
   });
   els.organisationPermissionsForm.addEventListener("submit", saveOrganisationPermissions);
   els.reloadUsers.addEventListener("click", loadPageData);
+  els.tideOrganisationRows.addEventListener("change", handleTideOrganisationChange);
+  els.saveScopedTideAccess.addEventListener("click", saveScopedTideAccess);
   els.inviteEmail.addEventListener("input", () => {
     configureInviteContactMode();
     renderDailySummaryInputs("invite", readDailySummaryAggregatorIds("invite"));
   });
+  els.inviteAccessProfile.addEventListener("change", applyInviteAccessProfile);
   els.inviteRole.addEventListener("change", () => {
+    els.inviteAccessProfile.value = "custom";
+    els.inviteProfileSummary.textContent = "Custom access";
     const formAccess = readUserFormAccess("invite");
     const dailySummaryIds = readDailySummaryAggregatorIds("invite");
     applyRolePreset("invite", els.inviteRole.value);
@@ -161,7 +206,17 @@ function bindEvents() {
     renderDailySummaryInputs("invite", dailySummaryIds);
   });
   els.inviteAggregators.addEventListener("change", () => {
-    renderUserFormAccess("invite", readUserFormAccess("invite"));
+    const previous = readUserFormAccess("invite");
+    const selected = selectedAggregatorIds("invite");
+    const defaults = profileFormAccessMap(els.inviteAccessProfile.value, selected);
+    for (const id of selected) {
+      // Only newly added organisations receive the template defaults.
+      if (!els.inviteFormAccess.querySelector(`[data-user-form-access-group="${cssEscape(id)}"]`)) {
+        previous[id] = defaults[id];
+      }
+    }
+    renderUserFormAccess("invite", previous);
+    renderInviteTideAccess();
     renderDailySummaryInputs("invite", readDailySummaryAggregatorIds("invite"));
     updateOrganisationPermissionEligibility("invite");
   });
@@ -178,6 +233,7 @@ function bindEvents() {
       formAccess
     );
     renderDailySummaryInputs("edit", dailySummaryIds);
+    configurePlatformOnlyEditor(state.editingUser);
   });
   els.editAggregators.addEventListener("change", () => {
     renderUserFormAccess("edit", readUserFormAccess("edit"));
@@ -206,6 +262,11 @@ function bindEvents() {
   els.applicationTesterRows.addEventListener("click", handleApplicationTesterClick);
   els.editApplicationAccess.addEventListener("change", handleApplicationAccessChange);
   els.saveApplicationAccess.addEventListener("click", saveApplicationAccess);
+  els.closeMcpAccess.addEventListener("click", () => {
+    els.mcpAccessPanel.hidden = true;
+    state.editingMcpUser = null;
+  });
+  els.saveMcpAccess.addEventListener("click", saveMcpAccess);
 }
 
 async function loadPageData() {
@@ -217,7 +278,10 @@ async function loadPageData() {
     const applicationUsersRequest = canManageApplicationAccess()
       ? invokePlatformAppUsers({ action: "list", app_key: "tide" })
       : Promise.resolve({ testers: [] });
-    const [usersResponse, registrationsResponse, passwordHelpResponse, activityResponse, aggregatorResponse, organisationAccessResponse, dailySummaryResponse, communities, applicationUsersResponse] = await Promise.all([
+    const tideScopeRequest = invokePlatformAppUsers({
+      action: "organisation_scopes", app_key: "tide"
+    }).catch((error) => ({ organisations: [], error: error.message || "Tide settings unavailable" }));
+    const [usersResponse, registrationsResponse, passwordHelpResponse, activityResponse, aggregatorResponse, organisationAccessResponse, dailySummaryResponse, communities, applicationUsersResponse, tideScopeResponse] = await Promise.all([
       authClient.rpc("ag_admin_user_directory"),
       authClient.rpc("ag_admin_farmer_registration_requests"),
       invokeAdminUsers({ action: "list_password_help" }),
@@ -226,7 +290,8 @@ async function loadPageData() {
       authClient.rpc("ag_admin_organisation_permission_options"),
       authClient.rpc("ag_admin_daily_summary_recipient_state"),
       selectRows(APP_CONFIG.tables.communities, "select=community_id,community_name&order=community_name.asc"),
-      applicationUsersRequest
+      applicationUsersRequest,
+      tideScopeRequest
     ]);
     if (usersResponse.error) throw usersResponse.error;
     if (registrationsResponse.error) throw registrationsResponse.error;
@@ -253,9 +318,14 @@ async function loadPageData() {
     state.organisationPermissions = null;
     state.communities = communities;
     state.applicationTesters = applicationUsersResponse.testers || [];
+    state.tideScopeOrganisations = tideScopeResponse.organisations || [];
+    state.tideScopeError = tideScopeResponse.error || "";
     await configureOrganisationPermissionAccess();
     renderCommunityOptions();
-    renderAggregatorInputs("invite", defaultInviteAggregatorIds());
+    renderAggregatorInputs("invite", defaultInviteAggregatorIds(), false,
+      profileFormAccessMap(els.inviteAccessProfile.value, defaultInviteAggregatorIds()));
+    renderInviteTideAccess();
+    renderTideOrganisationSettings();
     renderDailySummaryInputs("invite");
     renderUsers();
     renderPasswordHelp();
@@ -264,6 +334,8 @@ async function loadPageData() {
     renderApplicationTesters();
     setStatus(els.inviteStatus, "");
   } catch (error) {
+    // Make failures visible rather than leaving a blank hidden workspace.
+    selectPermissionTab("users", false);
     setStatus(els.inviteStatus, error.message, "error");
   }
 }
@@ -305,7 +377,7 @@ async function configureOrganisationPermissionAccess() {
     (organisation) => String(organisation.id) === activeId
   ) ? activeId : String(organisations[0].id);
 
-  const requestedTab = location.hash === "#users" ? "users" : "organisation";
+  const requestedTab = location.hash === "#organisation" ? "organisation" : "users";
   selectPermissionTab(requestedTab, false);
   await loadOrganisationPermissions(els.organisationPermissionsSelect.value);
 }
@@ -407,6 +479,105 @@ async function saveOrganisationPermissions(event) {
 function canViewUserActivity() {
   return state.actor?.app_role === "system_admin"
     || Boolean(state.actor?.can_manage_users && state.actor?.can_view_user_activity);
+}
+
+
+function readInviteTideAccess() {
+  return [...els.inviteTideAccess.querySelectorAll("[data-invite-tide]:checked")]
+    .map((input) => input.value);
+}
+function renderInviteTideAccess() {
+  const selected = new Set(selectedAggregatorIds("invite").map(String));
+  const previouslyChecked = new Set(readInviteTideAccess());
+  const orgs = state.tideScopeOrganisations.filter((org) => selected.has(String(org.id)));
+  els.inviteTideAccess.innerHTML = orgs.length
+    ? orgs.map((org) =>
+      '<label class="aggregator-access-option"><input type="checkbox" data-invite-tide value="' +
+      escapeHtml(org.id) + '"' + (org.enabled && previouslyChecked.has(org.id) ? ' checked' : '') +
+      (!org.enabled ? ' disabled' : '') + '> ' + escapeHtml(org.name) +
+      (!org.enabled ? ' · Unavailable' : '') + '</label>'
+    ).join("")
+    : '<span class="admin-status">No organisations selected.</span>';
+}
+function renderTideOrganisationSettings() {
+  const canEdit = state.actor?.app_role === "system_admin"
+    || state.actor?.is_protected_owner === true
+    || (state.actor?.can_manage_settings && state.actor?.can_manage_users);
+  const orgs = state.tideScopeOrganisations;
+  els.tideOrganisationPanel.hidden = !orgs.length || !canEdit;
+  els.tideOrganisationRows.innerHTML = orgs.map((org) =>
+    '<label class="aggregator-access-option"><input type="checkbox" data-tide-org-enabled value="' +
+    escapeHtml(org.id) + '"' + (org.enabled ? ' checked' : '') +
+    (canEdit ? '' : ' disabled') + '> ' + escapeHtml(org.name) + '</label>'
+  ).join("");
+  setStatus(els.tideOrganisationStatus, state.tideScopeError || "");
+}
+async function handleTideOrganisationChange(event) {
+  const checkbox = event.target.closest("[data-tide-org-enabled]");
+  if (!checkbox) return;
+  const previous = !checkbox.checked;
+  checkbox.disabled = true;
+  try {
+    await invokePlatformAppUsers({
+      action: "set_organisation_enabled",
+      organisation_id: checkbox.value, enabled: checkbox.checked
+    });
+    const org = state.tideScopeOrganisations.find((row) => row.id === checkbox.value);
+    if (org) org.enabled = checkbox.checked;
+    setStatus(els.tideOrganisationStatus, "Saved.");
+    renderInviteTideAccess();
+  } catch (error) {
+    checkbox.checked = previous;
+    setStatus(els.tideOrganisationStatus, error.message || "Tide setting failed", "error");
+  } finally {
+    checkbox.disabled = false;
+  }
+}
+function renderEditScopedTide(user) {
+  const scope = state.editingTideScope;
+  const orgs = scope?.organisations || [];
+  els.editScopedTideFieldset.hidden = !orgs.length || Boolean(scope?.error);
+  const isGlobal = scope?.global_access === true;
+  const memberIds = new Set((user?.aggregator_ids || []).map(String));
+  els.editScopedTideAccess.innerHTML =
+    (isGlobal
+      ? '<p class="admin-status">Global Tide access is already active for this user. Organisation switches do not revoke global access.</p>'
+      : '') +
+    orgs.filter((org) => memberIds.has(String(org.id))).map((org) =>
+      '<label class="aggregator-access-option"><input type="checkbox" data-edit-scoped-tide value="' +
+      escapeHtml(org.id) + '"' + (org.granted ? ' checked' : '') +
+      (!org.enabled && !org.granted ? ' disabled' : '') + '> ' +
+      escapeHtml(org.name) + (!org.enabled ? ' · Unavailable' : '') + '</label>'
+    ).join("");
+  els.saveScopedTideAccess.disabled = !els.editScopedTideAccess.querySelector("[data-edit-scoped-tide]");
+  setStatus(els.editScopedTideStatus, scope?.error || "");
+}
+async function saveScopedTideAccess() {
+  if (!state.editingUser || !state.editingTideScope) return;
+  const orgs = state.editingTideScope.organisations || [];
+  const selected = new Set(
+    [...els.editScopedTideAccess.querySelectorAll("[data-edit-scoped-tide]:checked")]
+      .map((input) => input.value)
+  );
+  els.saveScopedTideAccess.disabled = true;
+  try {
+    for (const org of orgs) {
+      const input = [...els.editScopedTideAccess.querySelectorAll("[data-edit-scoped-tide]")]
+        .find((row) => row.value === org.id);
+      if (!input || selected.has(org.id) === org.granted) continue;
+      await invokePlatformAppUsers({
+        action: "set_scoped_access", user_id: state.editingUser.id,
+        organisation_id: org.id, enabled: selected.has(org.id)
+      });
+      org.granted = selected.has(org.id);
+    }
+    setStatus(els.editScopedTideStatus, "Tide access saved.");
+  } catch (error) {
+    setStatus(els.editScopedTideStatus, error.message || "Tide access could not be saved.", "error");
+    // Keep the editor available for correction or retry.
+  } finally {
+    els.saveScopedTideAccess.disabled = false;
+  }
 }
 
 function canManageApplicationAccess() {
@@ -565,6 +736,7 @@ async function inviteUser(event) {
   setStatus(els.inviteStatus, usesEmailInvite ? "Sending invite..." : "Creating phone account...");
   try {
     const permissions = readPermissions("invite");
+    const requestedTide = readInviteTideAccess();
     const result = await invokeAdminUsers({
       action: "invite",
       email: els.inviteEmail.value.trim(),
@@ -583,20 +755,38 @@ async function inviteUser(event) {
     if (permissions.can_export_backups) {
       await setBackupExportPermission(result.user_id, true);
     }
+    const failedTideOrganisations = [];
+    for (const organisationId of requestedTide) {
+      try {
+        await invokePlatformAppUsers({
+          action: "set_scoped_access", user_id: result.user_id,
+          organisation_id: organisationId, enabled: true
+        });
+      } catch (error) {
+        failedTideOrganisations.push(organisationId);
+      }
+    }
     els.inviteUserForm.reset();
-    els.inviteRole.value = "company_admin";
+    // Clear the previous invitation's Tide selections. A subsequent staff
+    // invitation must never silently inherit another person's Tide access.
+    els.inviteTideAccess.replaceChildren();
+    els.inviteAccessProfile.value = "collection";
+    applyInviteAccessProfile();
     configureInviteContactMode();
     configureFarmerRoleFields("invite");
-    applyRolePreset("invite", "company_admin");
-    renderDashboardInputs("invite", "company_admin");
-    renderAggregatorInputs("invite", defaultInviteAggregatorIds());
+    renderAggregatorInputs("invite", defaultInviteAggregatorIds(), false,
+      profileFormAccessMap("collection", defaultInviteAggregatorIds()));
+    renderInviteTideAccess();
     renderDailySummaryInputs("invite");
     await loadPageData();
     setStatus(
       els.inviteStatus,
-      result.account_setup === "temporary_password"
-        ? "Phone account created. Give the temporary password to the user privately."
-        : "Invite sent."
+      failedTideOrganisations.length
+        ? "Account created, but Tide access was not saved for all organisations. Edit the user to retry."
+        : result.account_setup === "temporary_password"
+          ? "Phone account created. Give the temporary password to the user privately."
+          : "Invite sent.",
+      failedTideOrganisations.length ? "error" : undefined
     );
   } catch (error) {
     setStatus(els.inviteStatus, error.message, "error");
@@ -605,6 +795,10 @@ async function inviteUser(event) {
 
 async function saveUser(event) {
   event.preventDefault();
+  if (state.editingUser?.app_role === "platform_user" && !isPlatformUserConversion()) {
+    setStatus(els.editUserMessage, "A system administrator must select an organisation role before saving organisation access.", "error");
+    return;
+  }
   const aggregatorIds = selectedAggregatorIds("edit");
   if (els.editUserRole.value !== "system_admin" && !aggregatorIds.length) {
     setStatus(els.editUserMessage, "Select at least one organisation.", "error");
@@ -691,7 +885,11 @@ function renderUsers() {
       <td class="row-actions">${user.is_protected_owner
         ? '<span class="protected-owner-label" title="This owner account cannot be edited or removed">Protected owner</span>'
         : `<button type="button" data-edit-user="${escapeHtml(user.id)}">Edit</button>`}
-        <button type="button" data-password-reset-link="${escapeHtml(user.id)}"${canCreatePasswordResetLink(user) ? "" : " disabled"}>${user.email ? "Email reset" : "Reset link"}</button></td>
+        ${user.email ? `<button type="button" data-password-reset-link="${escapeHtml(user.id)}" data-reset-delivery="email"${canCreatePasswordResetLink(user) ? "" : " disabled"}>Email reset</button>` : ""}
+        <button type="button" data-password-reset-link="${escapeHtml(user.id)}" data-reset-delivery="manual_link"${canCreatePasswordResetLink(user) ? "" : " disabled"}>Reset link</button>
+        ${state.actor?.is_protected_owner === true
+          ? `<button type="button" data-mcp-access="${escapeHtml(user.id)}">ChatGPT access</button>`
+          : ""}</td>
     </tr>
   `).join("") : '<tr><td colspan="11">No users yet.</td></tr>';
 }
@@ -753,9 +951,14 @@ function renderActivity() {
 }
 
 async function handleUserTableClick(event) {
+  const mcpButton = event.target.closest("[data-mcp-access]");
+  if (mcpButton) {
+    await openMcpAccess(mcpButton.dataset.mcpAccess);
+    return;
+  }
   const resetButton = event.target.closest("[data-password-reset-link]");
   if (resetButton) {
-    createPasswordResetLink(resetButton.dataset.passwordResetLink);
+    createPasswordResetLink(resetButton.dataset.passwordResetLink, resetButton.dataset.resetDelivery);
     return;
   }
   const button = event.target.closest("[data-edit-user]");
@@ -765,17 +968,21 @@ async function handleUserTableClick(event) {
 
   setStatus(els.editUserMessage, "Loading user access...");
   try {
-    const [formAccessResponse, applicationAccessResponse] = await Promise.all([
+    const [formAccessResponse, applicationAccessResponse, tideScopeResponse] = await Promise.all([
       authClient.rpc("ag_admin_user_form_access", { p_user_id: user.id }),
       canManageApplicationAccess() && user.email
         ? authClient.rpc("ag_admin_user_app_access", { p_user_id: user.id })
-        : Promise.resolve({ data: {}, error: null })
+        : Promise.resolve({ data: {}, error: null }),
+      invokePlatformAppUsers({
+        action: "organisation_scopes", app_key: "tide", user_id: user.id
+      }).catch((error) => ({ error: error.message, organisations: [] }))
     ]);
     if (formAccessResponse.error) throw formAccessResponse.error;
     if (applicationAccessResponse.error) throw applicationAccessResponse.error;
 
     state.editingUser = user;
     state.editingApplicationAccess = applicationAccessResponse.data || {};
+    state.editingTideScope = tideScopeResponse;
     els.editUserId.value = user.id;
     els.editUserEmail.value = user.email || user.phone || "";
     els.editUserName.value = user.display_name || "";
@@ -801,8 +1008,9 @@ async function handleUserTableClick(event) {
     writePermissions("edit", user);
     renderDashboardInputs("edit", user.app_role, user.dashboard_preferences);
     renderApplicationAccess(user);
-    configurePlatformOnlyEditor(user);
     setStatus(els.editUserMessage, "");
+    renderEditScopedTide(user);
+    configurePlatformOnlyEditor(user);
     els.userEditorPanel.hidden = false;
     els.userEditorPanel.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
@@ -810,10 +1018,84 @@ async function handleUserTableClick(event) {
   }
 }
 
+async function openMcpAccess(userId) {
+  if (state.actor?.is_protected_owner !== true) return;
+  const user = state.users.find((item) => item.id === userId);
+  if (!user) return;
+  state.editingMcpUser = user;
+  els.userEditorPanel.hidden = true;
+  els.mcpAccessPanel.hidden = false;
+  els.mcpAccessAccount.textContent = user.display_name || user.email || "Selected user";
+  els.mcpAccessEnabled.disabled = true;
+  els.saveMcpAccess.disabled = true;
+  setStatus(els.mcpAccessStatus, "Loading...");
+  try {
+    const access = await invokeAdminUsers({ action: "mcp_access_get", user_id: user.id });
+    if (state.editingMcpUser?.id !== user.id) return;
+    els.mcpAccessEnabled.checked = access.enabled === true;
+    const selected = new Set(access.organisation_codes || []);
+    els.mcpAccessOrganisations.querySelectorAll('input[type="checkbox"]').forEach((input) => {
+      input.checked = selected.has(input.value);
+    });
+    setStatus(els.mcpAccessStatus, "");
+    els.mcpAccessEnabled.disabled = false;
+    els.saveMcpAccess.disabled = false;
+    els.mcpAccessPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (error) {
+    setStatus(els.mcpAccessStatus, error.message || "Could not load ChatGPT access", "error");
+  }
+}
+
+async function saveMcpAccess() {
+  const user = state.editingMcpUser;
+  if (!user || state.actor?.is_protected_owner !== true) return;
+  const enabled = els.mcpAccessEnabled.checked;
+  const organisation_codes = [...els.mcpAccessOrganisations.querySelectorAll('input:checked')]
+    .map((input) => input.value);
+  if (enabled && !organisation_codes.length) {
+    setStatus(els.mcpAccessStatus, "Choose at least one organisation.", "error");
+    return;
+  }
+  els.saveMcpAccess.disabled = true;
+  setStatus(els.mcpAccessStatus, "Saving...");
+  try {
+    const result = await invokeAdminUsers({
+      action: "mcp_access_set", user_id: user.id, enabled, organisation_codes
+    });
+    els.mcpAccessEnabled.checked = result.enabled;
+    setStatus(els.mcpAccessStatus, result.enabled ? "ChatGPT access saved." : "ChatGPT access disabled.");
+  } catch (error) {
+    setStatus(els.mcpAccessStatus, error.message || "Could not save ChatGPT access.", "error");
+  } finally {
+    els.saveMcpAccess.disabled = false;
+  }
+}
+
+// Match the existing admin-users scope rule for an organisation-less account.
+// The protected owner has system_admin role; ordinary organisation admins
+// must not acquire the ability to adopt unrelated platform accounts.
+function canAddOrganisationAccess() {
+  return state.actor?.app_role === "system_admin"
+    && state.actor?.account_status === "active"
+    && state.actor?.can_manage_users === true;
+}
+
+function isPlatformUserConversion(user = state.editingUser) {
+  const role = els.editUserRole.value;
+  return user?.app_role === "platform_user"
+    && canAddOrganisationAccess()
+    && Object.prototype.hasOwnProperty.call(roleLabels, role)
+    && !["platform_user", "system_admin"].includes(role);
+}
+
 function configurePlatformOnlyEditor(user) {
-  const platformOnly = user?.app_role === "platform_user";
+  const fromPlatform = user?.app_role === "platform_user";
+  const platformOnly = fromPlatform && !isPlatformUserConversion(user);
   els.saveUser.hidden = platformOnly;
-  els.editUserRole.disabled = platformOnly;
+  els.editUserRole.disabled = fromPlatform && !canAddOrganisationAccess();
+  // The existing update endpoint accepts organisation roles, not system_admin.
+  const systemOption = els.editUserRole.querySelector('option[value="system_admin"]');
+  if (systemOption) systemOption.disabled = fromPlatform;
   els.editUserStatus.disabled = platformOnly;
   if (platformOnly) {
     els.editUserName.disabled = true;
@@ -822,9 +1104,17 @@ function configurePlatformOnlyEditor(user) {
     configureFarmerRoleFields("edit");
   }
   els.editAggregators.closest("fieldset").hidden = platformOnly;
-  els.editFormAccessFieldset.hidden = platformOnly;
+  els.editDailySummaryFieldset.hidden = platformOnly;
+  els.editFormAccessFieldset.hidden = platformOnly || els.editUserRole.value === "system_admin";
   els.editPermissions.closest("fieldset").hidden = platformOnly;
   els.editDashboardPreferences.closest("fieldset").hidden = platformOnly;
+  if (fromPlatform) {
+    setStatus(els.editUserMessage, !canAddOrganisationAccess()
+      ? "Only a system administrator can add organisation access to this application-only account."
+      : platformOnly
+        ? "To add organisation access, choose an organisation role above. Existing application access will be kept."
+        : "Select the organisation and forms, then Save user. Existing application access will be kept.");
+  }
 }
 
 function renderApplicationAccess(user) {
@@ -918,22 +1208,23 @@ function canCreatePasswordResetLink(user) {
     || state.actor.can_manage_admin_users;
 }
 
-async function createPasswordResetLink(userId) {
+async function createPasswordResetLink(userId, delivery = "auto") {
   const user = state.users.find((row) => row.id === userId);
   if (!user || !canCreatePasswordResetLink(user)) return;
+  const emailRequested = delivery === "email" || (delivery === "auto" && Boolean(user.email));
   const accountName = user.display_name || user.email || user.phone || "Selected user";
   els.passwordResetLinkAccount.textContent = accountName;
   els.passwordResetLinkValue.value = "";
-  els.passwordResetLinkField.hidden = Boolean(user.email);
-  els.passwordResetLinkInstructions.textContent = user.email
+  els.passwordResetLinkField.hidden = true;
+  els.passwordResetLinkInstructions.textContent = emailRequested
     ? "Sending a secure password reset to the account email."
     : "Send this link privately to the user. It expires in one hour and can only be used once.";
   els.copyPasswordResetLink.disabled = true;
-  setStatus(els.passwordResetLinkStatus, user.email ? "Sending reset email..." : "Creating secure link...");
+  setStatus(els.passwordResetLinkStatus, emailRequested ? "Sending reset email..." : "Creating secure link...");
   els.passwordResetLinkDialog.showModal();
 
   try {
-    const result = await invokeAdminUsers({ action: "create_password_reset_link", user_id: userId });
+    const result = await invokeAdminUsers({ action: "create_password_reset_link", user_id: userId, delivery_method: emailRequested ? "email" : "manual_link" });
     if (result.delivery === "email") {
       els.passwordResetLinkInstructions.textContent = "The user can open the email and choose a new password. The reset expires in one hour.";
       els.passwordResetLinkField.hidden = true;
@@ -952,7 +1243,7 @@ async function createPasswordResetLink(userId) {
     els.passwordResetLinkValue.select();
   } catch (error) {
     if (isAuthSessionError(error)) {
-      sessionStorage.setItem(pendingPasswordResetUserKey, userId);
+      sessionStorage.setItem(pendingPasswordResetUserKey, JSON.stringify({ userId, delivery: emailRequested ? "email" : "manual_link" }));
       const message = encodeURIComponent("Your sign-in ended. Sign in again to create the reset link.");
       window.location.replace(`./login.html?return=admin_users.html&error=${message}`);
       return;
@@ -962,10 +1253,19 @@ async function createPasswordResetLink(userId) {
 }
 
 async function resumePasswordResetLink() {
-  const userId = sessionStorage.getItem(pendingPasswordResetUserKey);
-  if (!userId) return;
+  const pending = sessionStorage.getItem(pendingPasswordResetUserKey);
+  if (!pending) return;
   sessionStorage.removeItem(pendingPasswordResetUserKey);
-  if (state.users.some((row) => row.id === userId)) await createPasswordResetLink(userId);
+  let userId = pending;
+  let delivery = "auto";
+  try {
+    const saved = JSON.parse(pending);
+    if (saved && typeof saved.userId === "string") {
+      userId = saved.userId;
+      delivery = saved.delivery === "manual_link" ? "manual_link" : "email";
+    }
+  } catch { /* Legacy pending user ID. */ }
+  if (state.users.some((row) => row.id === userId)) await createPasswordResetLink(userId, delivery);
 }
 
 async function copyPasswordResetLink() {
@@ -1138,31 +1438,19 @@ function renderCommunityOptions() {
 
 function renderAggregatorInputs(prefix, selectedIds = [], allAggregators = false, formAccess = undefined) {
   const container = prefix === "invite" ? els.inviteAggregators : els.editAggregators;
-  const role = prefix === "invite" ? els.inviteRole.value : els.editUserRole.value;
-  const greenSpaceOnly = role === "green_space_teacher";
-  const rows = greenSpaceOnly
-    ? state.aggregators.filter((row) => String(row.aggregator_code || "").toUpperCase() === "SANDBOX")
-    : state.aggregators;
-  const selected = greenSpaceOnly
-    ? new Set(rows.map((row) => String(row.id)))
-    : new Set((selectedIds || []).map(String));
-  if (allAggregators && !greenSpaceOnly) {
+  const rows = state.aggregators;
+  const selected = new Set((selectedIds || []).map(String));
+  if (allAggregators) {
     container.innerHTML = '<label class="aggregator-access-option"><input type="checkbox" checked disabled> All current and future organisations</label>';
     renderUserFormAccess(prefix, {});
     return;
   }
   container.innerHTML = rows.map((row) => `
     <label class="aggregator-access-option">
-      <input type="checkbox" data-aggregator-access="${prefix}" value="${escapeHtml(row.id)}" ${selected.has(String(row.id)) ? "checked" : ""} ${greenSpaceOnly ? "disabled" : ""}>
+      <input type="checkbox" data-aggregator-access="${prefix}" value="${escapeHtml(row.id)}" ${selected.has(String(row.id)) ? "checked" : ""}>
       ${escapeHtml(row.aggregator_code)} - ${escapeHtml(row.organisation_name)}
     </label>
-  `).join("") || '<span class="admin-status">The Green Space Sandbox is not available to this administrator.</span>';
-  if (greenSpaceOnly && rows.length) {
-    container.insertAdjacentHTML(
-      "beforeend",
-      '<span class="field-help">Green Space teachers are limited to the Green Space form and ledger within SANDBOX.</span>'
-    );
-  }
+  `).join("") || '<span class="admin-status">No organisations are available to this administrator.</span>';
   renderUserFormAccess(prefix, formAccess);
   updateOrganisationPermissionEligibility(prefix);
 }
@@ -1223,9 +1511,10 @@ function renderUserFormAccess(prefix, accessMap = undefined) {
         && Object.prototype.hasOwnProperty.call(accessMap, organisationId);
       const storedAccess = hasStoredAccess ? accessMap[organisationId] : undefined;
       const options = availableForms.map(([key, label]) => {
-        const checked = storedAccess === null
-          || storedAccess === undefined
-          || storedAccess?.[key] === true;
+        // A platform account has no inherited organisation-form grant.
+        const fromPlatform = prefix === "edit" && state.editingUser?.app_role === "platform_user";
+        const checked = storedAccess?.[key] === true
+          || (!fromPlatform && (storedAccess === null || storedAccess === undefined));
         return `
           <label class="user-form-access-option">
             <input type="checkbox"
@@ -1311,6 +1600,42 @@ function formatDailySummaryAccess(user) {
   return names.length ? names.join(", ") : "-";
 }
 
+function profileFormAccessMap(profileKey, organisationIds = []) {
+  const profile = inviteAccessProfiles[profileKey];
+  if (!profile) return {};
+  const forms = new Set(profile.forms);
+  return Object.fromEntries(organisationIds.map((id) => {
+    const organisation = state.aggregators.find((row) => String(row.id) === String(id));
+    return [String(id), Object.fromEntries(organisationCapabilityDefinitions.forms.map(([key]) => [
+      key, forms.has(key) && Boolean(organisation?.capabilities?.[key])
+    ]))];
+  }));
+}
+
+function applyInviteAccessProfile() {
+  const key = els.inviteAccessProfile.value;
+  const profile = inviteAccessProfiles[key];
+  if (!profile) {
+    els.inviteProfileSummary.textContent = "Custom access";
+    return;
+  }
+  if (profile.role === "company_admin"
+      && state.actor?.app_role !== "system_admin"
+      && !state.actor?.can_manage_admin_users) {
+    els.inviteAccessProfile.value = "collection";
+    return applyInviteAccessProfile();
+  }
+  els.inviteRole.value = profile.role;
+  els.inviteProfileSummary.textContent = profile.label;
+  const enabled = profile.permissions
+    ? Object.fromEntries(permissionDefinitions.map(([permission]) => [permission, profile.permissions.includes(permission)]))
+    : rolePreset(profile.role);
+  writePermissions("invite", enabled);
+  renderDashboardInputs("invite", profile.role);
+  configureFarmerRoleFields("invite");
+  renderUserFormAccess("invite", profileFormAccessMap(key, selectedAggregatorIds("invite")));
+}
+
 function applyRolePreset(prefix, role) {
   writePermissions(prefix, rolePreset(role));
 }
@@ -1345,12 +1670,11 @@ function configureInviteContactMode() {
 
 function rolePreset(role) {
   const values = Object.fromEntries(permissionDefinitions.map(([key]) => [key, false]));
-  if (role === "company_admin") Object.assign(values, { can_access_admin: true, can_submit_collection: true, can_view_dashboard: true, can_view_registry: true, can_edit_registry: true, can_view_map: true, can_view_data: true, can_edit_collections: true, can_view_finance: true, can_manage_pricing: true, can_export_data: true, can_manage_settings: true, can_manage_users: true, can_view_notifications: true, can_manage_notifications: true });
+  if (role === "company_admin") Object.assign(values, { can_access_admin: true, can_submit_collection: true, can_view_dashboard: true, can_view_registry: true, can_edit_registry: true, can_view_map: true, can_view_data: true, can_edit_collections: true, can_view_finance: true, can_manage_pricing: true, can_export_data: true, can_manage_settings: true, can_manage_users: true });
   if (role === "registry_admin") Object.assign(values, { can_access_admin: true, can_submit_collection: true, can_view_dashboard: true, can_view_registry: true, can_edit_registry: true, can_view_map: true, can_view_data: true });
-  if (role === "finance_admin") Object.assign(values, { can_access_admin: true, can_view_dashboard: true, can_view_map: true, can_view_data: true, can_view_finance: true, can_manage_pricing: true, can_export_data: true, can_view_notifications: true });
+  if (role === "finance_admin") Object.assign(values, { can_access_admin: true, can_view_dashboard: true, can_view_map: true, can_view_data: true, can_view_finance: true, can_manage_pricing: true, can_export_data: true });
   if (role === "field_collector") values.can_submit_collection = true;
-  if (role === "read_only_auditor") Object.assign(values, { can_access_admin: true, can_view_dashboard: true, can_view_registry: true, can_view_map: true, can_view_data: true, can_view_finance: true, can_view_notifications: true });
-  if (role === "green_space_teacher") values.can_manage_green_space = true;
+  if (role === "read_only_auditor") Object.assign(values, { can_access_admin: true, can_view_dashboard: true, can_view_registry: true, can_view_map: true, can_view_data: true, can_view_finance: true });
   return values;
 }
 

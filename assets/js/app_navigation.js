@@ -16,8 +16,19 @@ export function setupAppNavigation(options = {}) {
   if (!header || !actions || header.dataset.appNavigationReady === "true") return null;
 
   const dashboardHref = options.dashboardHref || dashboardRoute(profile);
-  const forms = formLinks(profile, currentFile);
-  const records = recordLinks(profile, currentFile);
+  // Keep signed-out Reef form pages focused on the two public nursery forms.
+  // Existing public COSME record pages and authenticated navigation are unchanged.
+  const publicReefOnly = !profile && (
+    currentFile === "reef_nursery.html" || currentFile === "reef_nursery_seaweed_data.html"
+  );
+  const forms = publicReefOnly ? [
+    { label: "Nursery - Training", href: "./reef_nursery.html" },
+    { label: "Nursery - Seaweed Data", href: "./reef_nursery_seaweed_data.html" }
+  ] : formLinks(profile, currentFile);
+  const records = publicReefOnly ? [
+    { label: "Nursery - Training", href: "./reef_nursery.html?tab=records" },
+    { label: "Nursery - Seaweed", href: "./reef_seaweed_records.html" }
+  ] : recordLinks(profile, currentFile);
 
   header.classList.add("unified-app-header");
   const primary = document.createElement("nav");
@@ -292,6 +303,24 @@ function appendNavigationLinks(drawer, profile, dashboardHref, currentFile) {
     drawer.append(navigationLink({ label: "Community Map", href: "./admin_map.html" }, currentFile));
   }
 
+  // Tide is a separate application. Only expose its shortcut to existing Tide users.
+  // This shared sidebar supplies both the desktop menu and mobile drawer.
+  if (profile) {
+    const tideLinkPosition = document.createComment("Harvest Tides");
+    drawer.append(tideLinkPosition);
+    void import("./platform_access.js?v=1")
+      .then(({ hasApplicationAccess }) => hasApplicationAccess("tide"))
+      .then((allowed) => {
+        if (!tideLinkPosition.isConnected) return;
+        if (allowed) {
+          tideLinkPosition.replaceWith(navigationLink({ label: "Harvest Tides", href: "./tide/index.html" }, currentFile));
+        } else {
+          tideLinkPosition.remove();
+        }
+      })
+      .catch(() => tideLinkPosition.remove());
+  }
+
   drawer.append(drawerGroup("Forms", formLinks(profile, currentFile), currentFile, true));
   drawer.append(drawerGroup("Records", recordLinks(profile, currentFile), currentFile));
 
@@ -312,22 +341,37 @@ function appendNavigationLinks(drawer, profile, dashboardHref, currentFile) {
     ...(canAccessBackups(profile)
       ? [{ label: "Backups", href: "./admin_backups.html", className: "app-nav-desktop-only" }]
       : []),
-    { label: "Finance Review", href: "./admin_finance.html", permission: "can_view_finance", capability: "form_intake_collection", className: "app-nav-desktop-only" },
+    ...(isProtectedOwner(profile)
+      ? [{ label: "Mawimbi Process Flow", href: "./mawimbi_process_flow.html", requiredAggregator: "MAWIMBI", className: "app-nav-desktop-only" }]
+      : []),
     { label: "Receipts", href: "./admin_receipts.html", permission: "can_view_data", capability: "form_intake_collection", className: "app-nav-desktop-only" },
-    { label: "Notifications", href: "./admin_notifications.html", permission: "can_view_notifications", capability: "tool_notifications", className: "app-nav-desktop-only" },
     ...(isProtectedOwner(profile)
       ? [{ label: "Suggestions", href: "./admin_suggestions.html", className: "app-nav-desktop-only" }]
       : []),
-    { label: "Tags", href: "./tags.html", permission: "can_access_admin", capability: "tool_qr_tags" },
-    { label: "Form Manager", href: "./admin_forms.html", permission: "can_manage_settings", capability: "tool_form_builder" },
-    { label: "Form Builder", href: "./admin_builder.html", permission: "can_manage_settings", capability: "tool_form_builder" },
-    { label: "Pricing Matrix", href: "./admin_pricing.html", permission: "can_view_finance", capability: "tool_pricing" },
-    { label: "SMS Settings", href: "./admin_seaweedke.html", permission: "can_manage_sms_settings", capability: "tool_sms" }
+    { label: "Pricing Matrix", href: "./admin_pricing.html", permission: "can_view_finance", capability: "tool_pricing" }
   ]);
-  if (tools.length) {
+  // Metrics are granted independently of the active organisation. Keep the
+  // shortcut hidden until the server verifies this account's dedicated grant.
+  // On mobile the Tools drawer must be visible to granted metrics-only readers.
+  if (tools.length || profile) {
     const group = drawerGroup("Tools", tools, currentFile);
     group.classList.add("app-nav-desktop-only");
     drawer.append(group);
+    if (profile) {
+      void import("./auth_client.js?v=25")
+        .then(({ authClient }) => authClient.rpc("cosme_metrics_my_access"))
+        .then(({ data, error }) => {
+          if (error || !data?.can_view || !group.isConnected) return;
+          const target = group.querySelector(".admin-menu-group-links");
+          target?.append(navigationLink({
+            label: "Project Summary", href: "./cosme_metrics.html"
+          }, currentFile));
+          group.hidden = false;
+          group.classList.remove("app-nav-desktop-only");
+          if (currentFile === "cosme_metrics.html") group.open = true;
+        })
+        .catch(() => {});
+    }
   }
 }
 
@@ -378,30 +422,34 @@ function navigationLink(link, currentFile) {
 }
 
 function formLinks(profile, currentFile = "") {
-  const anonymousReefNursery = isAnonymousReefNurseryPage(profile, currentFile);
+  const anonymousReefNursery = isAnonymousReefNurseryPage(profile, currentFile)
+    || isAnonymousCosmeRecordsPage(profile, currentFile);
   const links = [
     { label: "Site Water Samples", href: "./site_water_sample.html", permission: "can_submit_collection", capability: "form_site_water_samples" },
+    { label: "RO Processing Water", href: "./mawimbi_ro_monitoring.html", requiredAggregator: "MAWIMBI", permission: "can_submit_collection", capability: "form_site_water_samples" },
     { label: "Intake", href: "./collection.html", capability: "form_intake_collection", publicFallback: !anonymousReefNursery },
     { label: "Stock", href: "./stabilization_packing.html", permission: "can_submit_collection", capability: "form_stock_record" },
     { label: "Process", href: "./process_record.html", permission: "can_submit_collection", capability: "form_process_record" }
   ];
-  links.push({
-    label: "Green Space Log",
-    href: "./green-space/",
-    requiredAggregator: "SANDBOX",
-    capability: "form_green_space"
-  });
   if (anonymousReefNursery) {
-    links.push({ label: "Reef Nursery", href: "./reef_nursery.html", publicFallback: true });
+    links.push({ label: "Nursery - Training", href: "./reef_nursery.html", publicFallback: true });
+    links.push({ label: "Nursery - Seaweed Data", href: "./reef_nursery_seaweed_data.html", publicFallback: true });
   } else if (hasPermission(profile, "can_access_reef_nursery")) {
-    links.push({ label: "Reef Nursery", href: "./reef_nursery.html", requiredAggregator: "COSME", capability: "form_reef_nursery" });
+    links.push({ label: "Nursery - Training", href: "./reef_nursery.html", requiredAggregator: "COSME", capability: "form_reef_nursery" });
+    links.push({ label: "Nursery - Seaweed Data", href: "./reef_nursery_seaweed_data.html", requiredAggregator: "COSME", capability: "form_reef_nursery" });
     links.push({ label: "Dryer Table", href: "./dryer_table.html", requiredAggregator: "COSME", capability: "form_dryer_table" });
   }
   return links.filter((link) => hasLinkAccess(profile, link));
 }
 
 function recordLinks(profile, currentFile = "") {
-  const links = (!isAnonymousReefNurseryPage(profile, currentFile)
+  const publicCosme = isAnonymousCosmeRecordsPage(profile, currentFile)
+    || isAnonymousReefNurseryPage(profile, currentFile);
+  const signedInCosme = activeAggregatorCode(profile) === "COSME"
+    && hasPermission(profile, "can_access_reef_nursery")
+    && hasOrganisationCapability(profile, "form_reef_nursery");
+  const cosmeRecords = publicCosme || signedInCosme;
+  const links = (!publicCosme
     && (!profile || hasOrganisationCapability(profile, "form_intake_collection"))) ? [{
     label: "Today's Intake",
     href: hasPermission(profile, "can_view_data")
@@ -409,13 +457,23 @@ function recordLinks(profile, currentFile = "") {
       : "./today.html",
     capability: "form_intake_collection"
   }] : [];
+  const nurseryRecordAccess = publicCosme
+    ? { publicFallback: true }
+    : { permission: "can_access_reef_nursery", requiredAggregator: "COSME", capability: "form_reef_nursery" };
   return links.concat(permittedLinks(profile, [
     { label: "Ledger Transcriptions", href: "./historical_records.html", permission: "can_view_data", requiredAggregator: "SANDBOX" },
     { label: "Record Ledgers", href: "./records.html", permission: "can_view_data", capabilityAny: ["form_site_water_samples", "form_intake_collection", "form_stock_record", "form_process_record"], className: "app-nav-desktop-only" },
+    { label: "RO Monitoring Records", href: "./mawimbi_ro_monitoring.html", requiredAggregator: "MAWIMBI", permission: "can_submit_collection", capability: "form_site_water_samples" },
+    { label: "Analysis", href: "./mawimbi_analysis.html", permission: "can_view_data", requiredAggregator: "MAWIMBI", capability: "form_intake_collection" },
     ...(isProtectedOwner(profile) ? [{ label: "Dryer Table Records", href: "./dryer_table_records.html", permission: "can_view_data", requiredAggregator: "COSME", capability: "form_dryer_table" }] : []),
-    { label: "Photos", href: "./photos.html", permission: "can_view_data", capabilityAny: ["form_intake_collection", "form_process_record", "form_reef_nursery"], className: "app-nav-desktop-only" },
-    { label: "Deleted Records", href: "./deleted_records.html", permission: "can_view_data", capabilityAny: ["form_site_water_samples", "form_intake_collection", "form_stock_record", "form_process_record"], className: "app-nav-desktop-only" },
-    { label: "Reef Nursery Records", href: "./reef_nursery_records.html", permission: "can_access_reef_nursery", requiredAggregator: "COSME", capability: "form_reef_nursery", className: "app-nav-desktop-only" }
+    ...(cosmeRecords ? [
+      { label: "Nursery - Training", href: "./reef_nursery.html?tab=records", ...nurseryRecordAccess },
+      { label: "Nursery - Seaweed", href: "./reef_seaweed_records.html", ...nurseryRecordAccess },
+      { label: "Photos", href: "./photos.html", ...nurseryRecordAccess }
+    ] : [
+      { label: "Photos", href: "./photos.html", permission: "can_view_data", capabilityAny: ["form_intake_collection", "form_process_record", "form_reef_nursery"], className: "app-nav-desktop-only" }
+    ]),
+    { label: "Deleted Records", href: "./deleted_records.html", permission: "can_view_data", capabilityAny: ["form_site_water_samples", "form_intake_collection", "form_stock_record", "form_process_record"], className: "app-nav-desktop-only" }
   ]));
 }
 
@@ -435,7 +493,11 @@ function hasLinkAccess(profile, link) {
 }
 
 function isAnonymousReefNurseryPage(profile, currentFile) {
-  return !profile && currentFile === "reef_nursery.html";
+  return !profile && ["reef_nursery.html", "reef_nursery_seaweed_data.html"].includes(currentFile);
+}
+ 
+function isAnonymousCosmeRecordsPage(profile, currentFile) {
+  return !profile && ["reef_seaweed_records.html", "photos.html"].includes(currentFile);
 }
 
 function hasPermission(profile, permission) {

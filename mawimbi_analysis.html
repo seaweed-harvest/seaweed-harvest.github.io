@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Mawimbi Analysis - Seaweed Harvest</title>
+  <link rel="stylesheet" href="./assets/css/ag.css">
+  <link rel="stylesheet" href="./assets/css/mawimbi_analysis.css?v=4">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Seaweed Harvest">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/images/seaweed-harvest-apple-touch-icon.png">
+  <script type="module" src="./assets/js/pwa_bootstrap.js"></script>
+</head>
+<body class="admin-console-page mawimbi-analysis-page" data-auth-pending>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <div><p class="eyebrow">Seaweed aggregation</p><h1>Analysis</h1></div>
+      <div class="header-actions admin-header-controls">
+        <nav class="app-nav" aria-label="Main navigation">
+          <a href="./records.html">Records</a>
+          <a href="./home.html">Home</a>
+        </nav>
+      </div>
+    </div>
+  </header>
+  <main class="app-shell admin-shell admin-layout">
+    <aside id="analysisSidebar" class="admin-sidebar" aria-label="Application menu"></aside>
+    <section class="admin-content">
+      <section class="panel admin-page-section">
+        <div class="analysis-title">
+          <div>
+            <p class="eyebrow">Mawimbi · Records</p>
+            <h2>Analysis</h2>
+            
+          </div>
+          <button id="analysisRefresh" type="button" class="analysis-refresh">Refresh data</button>
+        </div>
+        <div class="analysis-filter-grid">
+          <label>From <input id="analysisFrom" type="date" aria-label="Analysis from date"></label>
+          <label>To <input id="analysisTo" type="date" aria-label="Analysis to date"></label>
+          <button id="analysisApply" type="button">Apply dates</button>
+        </div>
+        
+        <p id="analysisStatus" class="admin-status" role="status" aria-live="polite">Loading analysis...</p>
+      </section>
+
+      <section id="processingAnalysisSection" class="panel admin-page-section analysis-panel" aria-labelledby="processingChartTitle">
+        <div class="analysis-panel-heading">
+          <div>
+            <h2 id="processingChartTitle">Processing intake &amp; extraction</h2>
+            
+          </div>
+          <div class="analysis-summary-metrics">
+            <span><strong class="analysis-stat" id="processingReceivedTotal">— kg</strong><small>Seaweed received</small></span>
+            <span><strong class="analysis-stat" id="processingYieldTotal">— L/kg</strong><small>Overall extraction yield</small></span>
+          </div>
+        </div>
+        <div class="analysis-filter-grid">
+          <label>Trend
+            <select id="processingGrouping">
+              <option value="rolling" selected>Smoothed · 14 days</option>
+              <option value="day">Day</option>
+              <option value="week">Week</option>
+              <option value="month">Month</option>
+            </select>
+          </label>
+        </div>
+        <div class="analysis-chart-grid">
+          <div class="analysis-chart-block">
+            <div class="analysis-chart-heading"><h3>Seaweed received · daily</h3></div>
+            
+            <div id="processingReceivedPlot" class="analysis-plot" role="img" aria-label="Scatter plot of daily processing seaweed received in kg"></div>
+          </div>
+          <div class="analysis-chart-block">
+            <div class="analysis-chart-heading"><h3>Average processing intake</h3><strong class="analysis-mini-stat" id="processingAverage">— kg/day</strong></div>
+            
+            <div id="processingAveragePlot" class="analysis-plot" role="img" aria-label="Average kg received per processing day by period"></div>
+          </div>
+          <div class="analysis-chart-block">
+            <div class="analysis-chart-heading"><h3>Extraction yield · daily</h3></div>
+            
+            <div id="processingDailyYieldPlot" class="analysis-plot" role="img" aria-label="Scatter plot of extraction yield in litres per kg per processing day"></div>
+          </div>
+          <div class="analysis-chart-block">
+            <div class="analysis-chart-heading"><h3>Extraction yield trend</h3><strong class="analysis-mini-stat" id="processingPeriodYield">— L/kg</strong></div>
+            
+            <div id="processingYieldPlot" class="analysis-plot" role="img" aria-label="Trend of weighted extraction yield in litres of pressed liquid per kg received"></div>
+            
+          </div>
+        </div>
+        <p id="processingEmpty" class="analysis-empty" hidden>No Processing records for this date range.</p>
+        <p id="processingStatus" class="field-hint" aria-live="polite"></p>
+        
+        <details class="analysis-detail-table">
+          <summary>Period figures</summary>
+          <p class="analysis-caution">Yield = total pressed liquid (L) / matched received seaweed (kg). Pressed liquid is not final packed BioStim.</p>
+          <div class="responsive-table-wrap"><table class="management-table admin-data-table">
+            <thead><tr><th>Period beginning</th><th>Processing days</th><th>Received (kg)</th><th>Avg kg/day</th><th>Pressed liquid (L)</th><th>Yield (L/kg)</th></tr></thead>
+            <tbody id="processingPeriodRows"></tbody>
+          </table></div>
+        </details>
+        <details class="analysis-detail-table">
+          <summary>Daily figures</summary>
+          <div class="responsive-table-wrap"><table class="management-table admin-data-table">
+            <thead><tr><th>Processing date</th><th>Received (kg)</th><th>Pressed liquid (L)</th><th>Yield (L/kg)</th></tr></thead>
+            <tbody id="processingDailyRows"></tbody>
+          </table></div>
+        </details>
+      </section>
+
+      <section class="panel admin-page-section analysis-panel" aria-labelledby="harvestChartTitle">
+        <div class="analysis-panel-heading">
+          <div>
+            <h2 id="harvestChartTitle">Seaweed collection progress</h2>
+            <p class="analysis-note">13 Jul outlier excluded · Collection dates</p>
+          </div>
+          <strong class="analysis-stat" id="harvestTotal">— kg collected</strong>
+        </div>
+        <div class="analysis-filter-grid">
+          <label>Community
+            <select id="harvestCommunity"><option value="">All communities combined</option></select>
+          </label>
+          <label>Trend
+            <select id="harvestGrouping">
+              <option value="rolling" selected>Smoothed · 14 days</option>
+              <option value="day">Day</option>
+              <option value="week">Week</option>
+              <option value="month">Month</option>
+            </select>
+          </label>
+        </div>
+        <div class="analysis-chart-grid">
+          <div class="analysis-chart-block">
+            <div class="analysis-chart-heading">
+              <h3>Average daily collection</h3>
+              <strong id="harvestAverage" class="analysis-mini-stat">— kg/day</strong>
+            </div>
+            
+            <div id="harvestPlot" class="analysis-plot" role="img" aria-label="Average collection weight per active collection day, line chart"></div>
+          </div>
+          <div class="analysis-chart-block">
+            <div class="analysis-chart-heading"><h3>Cumulative seaweed collected</h3></div>
+            
+            <div id="harvestCumulativePlot" class="analysis-plot" role="img" aria-label="Cumulative collected seaweed kilograms, line chart"></div>
+          </div>
+        </div>
+        <p id="harvestEmpty" class="analysis-empty" hidden>No collections recorded for this selection.</p>
+        <p id="harvestStatus" class="field-hint" aria-live="polite"></p>
+        <details class="analysis-detail-table">
+          <summary>Period figures</summary>
+          <div class="responsive-table-wrap"><table class="management-table admin-data-table">
+            <thead><tr><th>Period beginning</th><th>Collection days</th><th>Collected kg</th><th>Avg kg/day</th><th>Accumulated kg</th></tr></thead>
+            <tbody id="harvestRows"></tbody>
+          </table></div>
+        </details>
+      </section>
+
+      <section class="panel admin-page-section analysis-panel" aria-labelledby="stockChartTitle">
+        <div class="analysis-panel-heading">
+          <div>
+            <h2 id="stockChartTitle">BioStim stock production</h2>
+            
+          </div>
+          <strong class="analysis-stat" id="stockTotal">— L produced</strong>
+        </div>
+        <div class="analysis-filter-grid">
+          <label>Trend
+            <select id="stockGrouping">
+              <option value="rolling" selected>Smoothed · 14 days</option>
+              <option value="day">Day</option>
+              <option value="week">Week</option>
+              <option value="month">Month</option>
+            </select>
+          </label>
+        </div>
+        <div class="analysis-chart-grid">
+          <div class="analysis-chart-block">
+            <div class="analysis-chart-heading">
+              <h3>Average stock intake</h3>
+              <strong id="stockAverage" class="analysis-mini-stat">— L/day</strong>
+            </div>
+            
+            <div id="stockAveragePlot" class="analysis-plot" role="img" aria-label="Average new stock litres per active production day, line chart"></div>
+          </div>
+          <div class="analysis-chart-block">
+            <div class="analysis-chart-heading"><h3>Cumulative stock produced</h3></div>
+            
+            <div id="stockCumulativePlot" class="analysis-plot" role="img" aria-label="Accumulated new BioStim stock produced in litres, line chart"></div>
+          </div>
+        </div>
+        
+        <p id="stockEmpty" class="analysis-empty" hidden>No numbered BioStim stock records for this selection.</p>
+        <p id="stockStatus" class="field-hint" aria-live="polite"></p>
+        
+        <details class="analysis-detail-table">
+          <summary>Period figures</summary>
+          <div class="responsive-table-wrap"><table class="management-table admin-data-table">
+            <thead><tr><th>Period beginning</th><th>Production days</th><th>New stock (L)</th><th>Avg L/day</th><th>Accumulated (L)</th><th>QC records</th></tr></thead>
+            <tbody id="stockProductionRows"></tbody>
+          </table></div>
+        </details>
+        <details class="analysis-detail-table">
+          <summary>Stock balance &amp; QC</summary>
+          <p class="analysis-caution">Balance excludes unidentified historical disposals. QC periods are shaded.</p>
+          <div id="stockPlot" class="analysis-plot" role="img" aria-label="Recorded BioStim stock balance with shaded QC dates"></div>
+          <div class="responsive-table-wrap"><table class="management-table admin-data-table">
+            <thead><tr><th>Date</th><th>Change (L)</th><th>Recorded balance (L)</th><th>QC records</th></tr></thead>
+            <tbody id="stockRows"></tbody>
+          </table></div>
+        </details>
+      </section>
+    </section>
+  </main>
+  <script type="module" src="./assets/js/admin_page.js?v=39"></script>
+  <script type="module" src="./assets/js/mawimbi_analysis.js?v=4"></script>
+</body>
+</html>

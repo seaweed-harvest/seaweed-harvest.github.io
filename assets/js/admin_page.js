@@ -10,7 +10,7 @@ import {
 } from "./auth_client.js?v=25";
 import { applyDashboardPreferences } from "./dashboard_preferences.js";
 import { renderFavoriteForms } from "./favorite_forms.js?v=3";
-import { populateAppSidebar, setupAppNavigation } from "./app_navigation.js?v=15";
+import { populateAppSidebar, setupAppNavigation } from "./app_navigation.js?v=17";
 import { moonEvents } from "./moon_calendar.js";
 import { farmerButtonMarkup, setupFarmerCards } from "./farmer_card.js?v=1";
 import { photoButtonMarkup, setupPhotoViewer } from "./photo_viewer.js?v=1";
@@ -137,7 +137,9 @@ async function init() {
   document.addEventListener("farmer-card-updated", () => void loadAdminData());
   renderFavoriteForms(document.getElementById("adminFavoriteForms"), state.profile);
   applyDashboardPreferences(state.profile);
-  document.body.removeAttribute("data-auth-pending");
+  if (!document.body.classList.contains("users-page")) {
+    document.body.removeAttribute("data-auth-pending");
+  }
   if (!hasAdminDataView()) return;
   setDefaultControls();
   bindEvents();
@@ -571,9 +573,13 @@ function requiredPermissionForPage() {
     "admin_community.html": "can_view_data",
     "admin_ledger.html": "can_view_data",
     "records.html": "can_view_data",
+    "mawimbi_analysis.html": "can_view_data",
     "process_record.html": "can_submit_collection",
     "stabilization_packing.html": "can_submit_collection",
     "site_water_sample.html": "can_submit_collection",
+    "site_water_sample_photos.html": "can_submit_collection",
+    "mawimbi_ro_monitoring.html": "can_submit_collection",
+    "stock_record_photos.html": "can_submit_collection",
     "reef_nursery.html": "can_access_reef_nursery",
     "reef_nursery_records.html": "can_access_reef_nursery",
     "dryer_table.html": "can_access_reef_nursery",
@@ -600,6 +606,9 @@ function requiredOrganisationCapabilityForPage() {
     "admin_receipts.html": "form_intake_collection",
     "admin_finance.html": "form_intake_collection",
     "site_water_sample.html": "form_site_water_samples",
+    "site_water_sample_photos.html": "form_site_water_samples",
+    "mawimbi_ro_monitoring.html": "form_site_water_samples",
+    "stock_record_photos.html": "form_stock_record",
     "stabilization_packing.html": "form_stock_record",
     "process_record.html": "form_process_record",
     "reef_nursery.html": "form_reef_nursery",

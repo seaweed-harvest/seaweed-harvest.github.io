@@ -3,12 +3,9 @@ import { authClient, requireOrganisationCapability } from "./auth_client.js";
 import { setupFavoriteFormButton } from "./favorite_forms.js?v=3";
 import { setPrintValue, setupPdfWorksheet } from "./print_worksheet.js";
 import { selectRows } from "./supabase_client.js";
+import { uploadRecordPhotos, removeRecordPhotos, validateRecordPhotoFiles, renderPhotoPreviews } from "./stock_photo_upload.js";
 
 const els = {};
-const MEASUREMENT_IDS = [
-  "siteSampleTemperature", "siteSampleSalinity", "siteSampleTds", "siteSampleEc"
-];
-
 let submissionId = crypto.randomUUID();
 let gpsAccuracyMeters = null;
 let communities = [];
@@ -19,8 +16,10 @@ async function init() {
   [
     "siteSampleForm", "siteSampledAt",
     "siteSampleCommunity", "siteSampleGps", "siteSampleGpsHint", "captureSiteSampleGps",
-    "siteSampleRecordedBy", "siteSampleTemperature", "siteSampleSalinity", "siteSampleSalinityUnit",
+    "siteSampleRecordedBy", "siteSampleTemperature", "siteSampleSalinity", "siteSampleSalinityUnit", "siteSamplePh", "siteSampleDissolvedOxygen",
     "siteSampleTds", "siteSampleTdsUnit", "siteSampleEc", "siteSampleNotes", "saveSiteSample",
+    "siteSamplePhotoFiles", "siteSampleCamera", "siteSampleTakePhoto", "siteSampleChoosePhotos",
+    "siteSamplePhotoPreview", "siteSamplePhotoStatus", "siteSampleSavedPhotoLink",
     "clearSiteSample", "favoriteSiteSampleForm", "printSiteSampleWorksheet", "siteSampleStatus",
     "siteSamplePrintWorksheet", "printSiteSampleCommunity", "printSiteSampleDate",
     "printSiteSampleTide", "printSiteSampleRecordedBy"
@@ -30,7 +29,7 @@ async function init() {
     button: els.printSiteSampleWorksheet,
     worksheet: els.siteSamplePrintWorksheet,
     rowCount: 10,
-    columnCount: 10,
+    columnCount: 11,
     prepare: prepareSiteSampleWorksheet
   });
 
@@ -55,6 +54,21 @@ async function init() {
     || access.profile?.phone
     || "Signed-in user";
   els.siteSampleForm.addEventListener("submit", submitSiteSample);
+  els.siteSampleTakePhoto.addEventListener("click", () => els.siteSampleCamera.click());
+  els.siteSampleChoosePhotos.addEventListener("click", () => els.siteSamplePhotoFiles.click());
+  for (const control of [els.siteSampleCamera, els.siteSamplePhotoFiles]) {
+    control.addEventListener("change", () => {
+      try {
+        const files = pendingSamplePhotos();
+        renderPhotoPreviews(els.siteSamplePhotoPreview, files);
+        els.siteSamplePhotoStatus.textContent = files.length + " of 4 photos";
+      } catch (error) {
+        control.value = "";
+        renderPhotoPreviews(els.siteSamplePhotoPreview, pendingSamplePhotos());
+        els.siteSamplePhotoStatus.textContent = error.message;
+      }
+    });
+  }
   els.clearSiteSample.addEventListener("click", clearForm);
   els.captureSiteSampleGps.addEventListener("click", captureGps);
   els.siteSampleGps.addEventListener("input", () => { gpsAccuracyMeters = null; });
@@ -75,6 +89,12 @@ async function init() {
   }
 }
 
+function pendingSamplePhotos() {
+  return validateRecordPhotoFiles(
+    [...(els.siteSampleCamera.files || []), ...(els.siteSamplePhotoFiles.files || [])], 4
+  );
+}
+
 async function submitSiteSample(event) {
   event.preventDefault();
   if (!els.siteSampleForm.reportValidity()) return;
@@ -87,12 +107,6 @@ async function submitSiteSample(event) {
     els.siteSampleGps.setCustomValidity("");
     return;
   }
-  if (!MEASUREMENT_IDS.some((id) => els[id].value !== "")) {
-    els.siteSampleTemperature.focus();
-    setStatus("Enter at least one site measurement.", "error");
-    return;
-  }
-
   const community = communities.find((row) => row.id === els.siteSampleCommunity.value);
   if (!community) {
     setStatus("Select a community.", "error");
@@ -100,9 +114,11 @@ async function submitSiteSample(event) {
   }
 
   els.saveSiteSample.disabled = true;
+  let storedSampleId = null;
   setStatus("Saving...");
   try {
-    const { data, error } = await authClient.rpc("ag_submit_site_water_sample_record_v4", {
+    const photos = pendingSamplePhotos();
+    const { data, error } = await authClient.rpc("ag_submit_site_water_sample_record_v6", {
       p_submission_id: submissionId,
       p_record: {
         auto_sample_number: true,
@@ -117,16 +133,41 @@ async function submitSiteSample(event) {
         temperature_c: numberOrNull(els.siteSampleTemperature.value),
         salinity_value: numberOrNull(els.siteSampleSalinity.value),
         salinity_unit: els.siteSampleSalinityUnit.value,
+        ph_value: numberOrNull(els.siteSamplePh.value),
+        dissolved_oxygen_mg_l: numberOrNull(els.siteSampleDissolvedOxygen.value),
         tds_value: numberOrNull(els.siteSampleTds.value),
         tds_unit: els.siteSampleTdsUnit.value,
         electrical_conductivity_ms_cm: numberOrNull(els.siteSampleEc.value),
-        e_coli_sample_taken: selectedEColiSampleTaken(),
         notes: textOrNull(els.siteSampleNotes.value)
       }
     });
     if (error) throw error;
+    const saved = Array.isArray(data) ? data[0] : data;
+    storedSampleId = saved?.record_id || null;
+    if (!storedSampleId) throw new Error("Sample saved but its record link is missing. Open Records to add photos.");
+    els.siteSampleSavedPhotoLink.href = "./site_water_sample_photos.html?id=" + encodeURIComponent(storedSampleId);
+    els.siteSampleSavedPhotoLink.hidden = false;
     resetInputs();
-    setStatus("Site sample saved.");
+    if (photos.length) {
+      let uploaded = [];
+      try {
+        const person = (await authClient.auth.getUser()).data?.user?.id;
+        const uploadId = crypto.randomUUID();
+        setStatus("Sample saved. Attaching photos...");
+        uploaded = await uploadRecordPhotos(photos, uploadId, person, "site-water-sample-photos");
+        const attached = await authClient.rpc("ag_add_site_water_sample_photos", {
+          p_record_id: storedSampleId, p_upload_id: uploadId, p_photos: uploaded
+        });
+        if (attached.error) throw attached.error;
+        uploaded = [];
+      } catch (photoError) {
+        await removeRecordPhotos(uploaded, "site-water-sample-photos");
+        setStatus("Sample saved. Photo attachment failed: " + photoError.message +
+          ". Use the View / add photos link to attach later.", "error");
+        return;
+      }
+    }
+    setStatus("Site sample saved" + (photos.length ? " with photos." : ". Add lab-result photos later via Records."));
   } catch (error) {
     setStatus(error.message, "error");
   } finally {
@@ -145,10 +186,6 @@ function renderCommunities(rows) {
 
 function selectedTideStage() {
   return els.siteSampleForm.querySelector('[name="siteSampleTide"]:checked')?.value || null;
-}
-
-function selectedEColiSampleTaken() {
-  return els.siteSampleForm.querySelector('[name="siteSampleEColiTaken"]:checked')?.value === "yes";
 }
 
 function captureGps() {
@@ -196,6 +233,7 @@ function parseGps(value) {
 }
 
 function clearForm() {
+  els.siteSampleSavedPhotoLink.hidden = true;
   resetInputs();
   setStatus("");
 }
@@ -204,6 +242,10 @@ function resetInputs() {
   const recordedBy = els.siteSampleRecordedBy.value;
   const community = els.siteSampleCommunity.value;
   els.siteSampleForm.reset();
+  els.siteSampleCamera.value = "";
+  els.siteSamplePhotoFiles.value = "";
+  els.siteSamplePhotoPreview.replaceChildren();
+  els.siteSamplePhotoStatus.textContent = "0 of 4 photos";
   els.siteSampleRecordedBy.value = recordedBy;
   els.siteSampleCommunity.value = community;
   els.siteSampledAt.value = kenyaDateTime();

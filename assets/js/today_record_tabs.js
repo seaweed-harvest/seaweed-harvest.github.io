@@ -62,7 +62,7 @@ function init() {
   Object.values(CATEGORY_CONFIG).forEach((config) => {
     [
       "Count", "Rows", "Status", "Actions", "SelectedCount", "StartEdit",
-      "SaveEdits", "DiscardEdits", "DeleteSelected", "SelectAll"
+      "SaveEdits", "DiscardEdits", "DeleteSelected", "SelectAll", "EditBatch"
     ].forEach((suffix) => {
       els[`${config.prefix}${suffix}`] = document.getElementById(`${config.prefix}${suffix}`);
     });
@@ -115,6 +115,7 @@ function bindCategory(config) {
   rows?.addEventListener("input", (event) => handleDraftInput(config, event));
   els[`${config.prefix}SelectAll`]?.addEventListener("change", () => toggleAll(config));
   els[`${config.prefix}StartEdit`]?.addEventListener("click", () => startEdit(config));
+  els[`${config.prefix}EditBatch`]?.addEventListener("click", () => openSelectedStockBatch());
   els[`${config.prefix}SaveEdits`]?.addEventListener("click", () => saveEdits(config));
   els[`${config.prefix}DiscardEdits`]?.addEventListener("click", () => discardEdits(config));
   els[`${config.prefix}DeleteSelected`]?.addEventListener("click", () => deleteSelected(config));
@@ -476,7 +477,7 @@ function renderSiteSampleRow(row) {
       <td>${editing ? measurementEditor(key, id, "salinity_value", draft.salinity_value, "salinity_unit", draft.salinity_unit, ["PSU", "ppt"]) : escapeHtml(measurement(row.salinity_value, row.salinity_unit))}</td>
       <td>${editing ? measurementEditor(key, id, "tds_value", draft.tds_value, "tds_unit", draft.tds_unit, ["mg/L", "g/L", "ppt"]) : escapeHtml(measurement(row.tds_value, row.tds_unit))}</td>
       <td>${editing ? numberControl(key, id, "electrical_conductivity_ms_cm", draft.electrical_conductivity_ms_cm) : escapeHtml(measurement(row.electrical_conductivity_ms_cm, "mS/cm"))}</td>
-      <td>${editing ? booleanControl(key, id, "e_coli_sample_taken", draft.e_coli_sample_taken) : escapeHtml(booleanLabel(row.e_coli_sample_taken))}</td>
+      <td><a href="./site_water_sample_photos.html?id=${encodeURIComponent(id)}">View / add</a></td>
       <td>${editing ? inputControl(key, id, "recorded_by_name", draft.recorded_by_name, "text", { required: true, maxlength: 160 }) : escapeHtml(row.recorded_by_name || "-")}</td>
       <td>${editing ? inputControl(key, id, "notes", draft.notes, "text", { maxlength: 1000 }) : escapeHtml(row.notes || "-")}</td>
     </tr>`;
@@ -644,6 +645,29 @@ async function deleteSelected(config) {
   }
 }
 
+function selectedTodayStockBatch() {
+  const category = state.categories["stock-record"];
+  const rows = category.rows.filter((row) => category.selected.has(String(row.id)));
+  if (!rows.length || rows.some((row) => row.record_type !== "initial" || !row.batch_submission_id || !row.can_edit)) return null;
+  const batchId = rows[0].batch_submission_id;
+  return rows.every((row) => row.batch_submission_id === batchId) ? batchId : null;
+}
+
+function openSelectedStockBatch() {
+  const id = selectedTodayStockBatch();
+  if (!id || state.categories["stock-record"].editing.size) return;
+  const target = new URL("./stabilization_packing.html", window.location.href);
+  target.searchParams.set("edit_batch", id);
+  const returnTo = new URL("./records.html", window.location.href);
+  if (window.location.pathname.endsWith("/records.html")) {
+    returnTo.search = window.location.search;
+  } else {
+    returnTo.search = "?view=today&category=stock";
+  }
+  target.searchParams.set("return_to", "./records.html" + returnTo.search);
+  window.location.assign(target.href);
+}
+
 function updateActionUi(key) {
   const config = CATEGORY_CONFIG[key];
   const category = state.categories[key];
@@ -657,6 +681,12 @@ function updateActionUi(key) {
   els[`${config.prefix}StartEdit`].disabled = !category.rows.some(
     (row) => category.selected.has(String(row.id)) && row.can_edit
   );
+  const batchButton = els[`${config.prefix}EditBatch`];
+  if (batchButton) {
+    const id = key === "stock-record" && !editing ? selectedTodayStockBatch() : null;
+    batchButton.hidden = !id;
+    batchButton.disabled = !id;
+  }
   els[`${config.prefix}DeleteSelected`].hidden = editing;
   els[`${config.prefix}DeleteSelected`].disabled = !category.rows.some(
     (row) => category.selected.has(String(row.id)) && row.can_delete
@@ -782,7 +812,6 @@ function siteSampleDraft(row) {
     tds_value: nullableValue(row.tds_value),
     tds_unit: row.tds_unit || "mg/L",
     electrical_conductivity_ms_cm: nullableValue(row.electrical_conductivity_ms_cm),
-    e_coli_sample_taken: row.e_coli_sample_taken === null ? "" : String(Boolean(row.e_coli_sample_taken)),
     recorded_by_name: row.recorded_by_name || "",
     notes: row.notes || ""
   };
@@ -839,7 +868,6 @@ function serializeDraft(key, row, draft) {
       tds_value: numberOrNull(draft.tds_value),
       tds_unit: draft.tds_unit,
       electrical_conductivity_ms_cm: numberOrNull(draft.electrical_conductivity_ms_cm),
-      e_coli_sample_taken: draft.e_coli_sample_taken === "" ? null : draft.e_coli_sample_taken === "true",
       recorded_by_name: draft.recorded_by_name.trim(),
       notes: textOrNull(draft.notes)
     };

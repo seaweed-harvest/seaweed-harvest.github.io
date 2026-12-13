@@ -201,7 +201,7 @@
                   <th>Salinity</th>
                   <th>TDS</th>
                   <th>EC</th>
-                  <th>E. coli sample</th>
+                 <th>Photos</th>
                   <th>Recorded by</th>
                   <th>Notes</th>
                 </tr>
@@ -224,6 +224,7 @@
           <div id="todayStockRecordActions" class="today-edit-actions" hidden>
             <span id="todayStockRecordSelectedCount" class="status-pill">0 selected</span>
             <button id="todayStockRecordStartEdit" type="button">Edit</button>
+            <button id="todayStockRecordEditBatch" type="button" hidden>Edit batch</button>
             <button id="todayStockRecordSaveEdits" type="button" hidden disabled>Save</button>
             <button id="todayStockRecordDiscardEdits" type="button" hidden>Discard changes</button>
             <button id="todayStockRecordDeleteSelected" class="danger-button" type="button">Delete selected</button>
@@ -680,6 +681,7 @@
             <button id="formLedgerCommunityTab" type="button" role="tab" data-ledger-mode="community" aria-selected="false">Community records</button>
           </div>
           <span id="formLedgerCount" class="status-pill">0 rows</span>
+          
         </div>
 
         <section id="formLedgerAllPanel" class="form-ledger-view-panel">
@@ -706,6 +708,7 @@
           <div id="formLedgerEditActions" class="today-edit-actions" hidden>
             <span id="formLedgerSelectedCount" class="status-pill">0 selected</span>
             <button id="formLedgerStartEdit" type="button">Edit</button>
+            <button id="formLedgerEditBatch" type="button" hidden>Edit batch</button>
             <button id="formLedgerSaveEdits" type="button" hidden disabled>Save</button>
             <button id="formLedgerDiscardEdits" type="button" hidden>Discard changes</button>
             <button id="formLedgerDeleteSelected" class="danger-button" type="button">Delete</button>
@@ -821,7 +824,6 @@
                   <th>Avg salinity</th>
                   <th>Avg TDS mg/L</th>
                   <th>Avg EC mS/cm</th>
-                  <th>E. coli samples</th>
                   <th>First sample</th>
                   <th>Last sample</th>
                 </tr>
@@ -858,8 +860,8 @@
   </main>
 
   <script type="module" src="./assets/js/fixed_table_scrollbar.js?v=1"></script>
-  <script type="module" src="./assets/js/today_record_tabs.js?v=13"></script>
+  <script type="module" src="./assets/js/today_record_tabs.js?v=16"></script>
   <script type="module" src="./assets/js/admin_page.js?v=41"></script>
-  <script type="module" src="./assets/js/records_page.js?v=18"></script>
+  <script type="module" src="./assets/js/records_page.js?v=24"></script>
 </body>
 </html>

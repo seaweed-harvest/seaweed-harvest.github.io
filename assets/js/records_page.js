@@ -41,9 +41,11 @@ const COLUMNS = {
     ["tide_stage", "Tide"],
     ["temperature_c", "Temperature C"],
     ["salinity_value", "Salinity"],
+    ["ph_value", "pH"],
+    ["dissolved_oxygen_mg_l", "DO mg/L"],
     ["tds_value", "TDS"],
     ["electrical_conductivity_ms_cm", "EC mS/cm"],
-    ["e_coli_sample_taken", "E. coli sample"],
+    ["photo_link", "Photos"],
     ["recorded_by_name", "Recorded by"],
     ["notes", "Notes"]
   ],
@@ -51,6 +53,7 @@ const COLUMNS = {
     ["record_date", "Date"],
     ["record_number", "Container"],
     ["record_type", "Entry"],
+    ["photo_count", "Photos"],
     ["species", "Species"],
     ["weight_value", "Volume"],
     ["stabilizer_added", "Stabiliser"],
@@ -58,6 +61,9 @@ const COLUMNS = {
     ["salinity_value", "Salinity"],
     ["ph_value", "pH"],
     ["electrical_conductivity_ms_cm", "EC mS/cm"],
+    ["brix_value", "Brix °Bx"],
+    ["hydrometer_value", "Hydrometer SG"],
+    ["e_coli_sample_taken", "E. coli sample"],
     ["recorded_by_name", "Recorded by"],
     ["notes", "Notes"]
   ]
@@ -96,8 +102,7 @@ const REPORTS = {
       ["avg_temperature_c", "Avg temp C", "number"],
       ["avg_salinity", "Avg salinity", "number"],
       ["avg_tds_mg_l", "Avg TDS mg/L", "number"],
-      ["avg_ec_ms_cm", "Avg EC mS/cm", "number"],
-      ["e_coli_sample_count", "E. coli samples", "integer"]
+      ["avg_ec_ms_cm", "Avg EC mS/cm", "number"]
     ],
     metrics: [
       ["record_count", "Samples", "integer"],
@@ -214,7 +219,7 @@ async function init() {
     "formLedgerFrom", "formLedgerTo", "formLedgerSearch", "loadFormLedger",
     "exportFormLedger", "previousFormLedgerPage", "formLedgerPageStatus",
     "nextFormLedgerPage", "formLedgerHead", "formLedgerRows", "formLedgerStatus",
-    "formLedgerEditActions", "formLedgerSelectedCount", "formLedgerStartEdit",
+    "formLedgerEditActions", "formLedgerSelectedCount", "formLedgerStartEdit", "formLedgerEditBatch",
     "formLedgerSaveEdits", "formLedgerDiscardEdits", "formLedgerDeleteSelected",
     "formLedgerActionStatus",
     "formLedgerGrouping", "formLedgerPeriodFrom", "formLedgerPeriodTo",
@@ -389,6 +394,7 @@ function bindEvents() {
   els.formLedgerRows.addEventListener("change", handleFormRecordTableChange);
   els.formLedgerRows.addEventListener("input", handleFormRecordDraftInput);
   els.formLedgerStartEdit.addEventListener("click", startFormRecordEdit);
+  els.formLedgerEditBatch.addEventListener("click", openSelectedLedgerStockBatch);
   els.formLedgerSaveEdits.addEventListener("click", saveFormRecordEdits);
   els.formLedgerDiscardEdits.addEventListener("click", discardFormRecordEdits);
   els.formLedgerDeleteSelected.addEventListener("click", deleteSelectedFormRecords);
@@ -764,15 +770,23 @@ async function loadCommunityReport() {
 }
 
 async function ledgerRpc(range, communityId, search, page) {
-  const { data, error } = await authClient.rpc("ag_form_record_ledger", {
-    p_record_type: state.category,
-    p_start_date: range.start,
-    p_end_date: range.end,
-    p_community_id: communityId,
-    p_search: search,
-    p_page_limit: PAGE_SIZE,
-    p_page_offset: page * PAGE_SIZE
-  });
+  const { data, error } = state.category === "stock"
+    ? await authClient.rpc("ag_stock_ledger_with_unnumbered_disposals", {
+        p_start_date: range.start,
+        p_end_date: range.end,
+        p_search: search,
+        p_page_limit: PAGE_SIZE,
+        p_page_offset: page * PAGE_SIZE
+      })
+    : await authClient.rpc("ag_form_record_ledger_v2", {
+        p_record_type: state.category,
+        p_start_date: range.start,
+        p_end_date: range.end,
+        p_community_id: communityId,
+        p_search: search,
+        p_page_limit: PAGE_SIZE,
+        p_page_offset: page * PAGE_SIZE
+      });
   if (error) throw error;
   const result = Array.isArray(data) ? data[0] : data;
   return {
@@ -1286,7 +1300,7 @@ function renderCommunityMetrics() {
 function renderCommunityRows(errorMessage = "") {
   els.formLedgerCount.textContent = `${state.communityRows.length} ${state.communityRows.length === 1 ? "community" : "communities"}`;
   if (errorMessage || !state.communityRows.length) {
-    els.formLedgerCommunityRows.innerHTML = emptyRow(9, errorMessage || "No community samples match this period.");
+    els.formLedgerCommunityRows.innerHTML = emptyRow(8, errorMessage || "No community samples match this period.");
     return;
   }
   els.formLedgerCommunityRows.innerHTML = state.communityRows.map((row) => `
@@ -1297,7 +1311,6 @@ function renderCommunityRows(errorMessage = "") {
       <td>${escapeHtml(formatNumber(row.avg_salinity))}</td>
       <td>${escapeHtml(formatNumber(row.avg_tds_mg_l))}</td>
       <td>${escapeHtml(formatNumber(row.avg_ec_ms_cm))}</td>
-      <td>${escapeHtml(formatInteger(row.e_coli_sample_count))}</td>
       <td>${escapeHtml(formatDate(row.first_record_date))}</td>
       <td>${escapeHtml(formatDate(row.last_record_date))}</td>
     </tr>
@@ -1359,14 +1372,20 @@ function recordRowsHtml(rows, options = {}) {
       dirty ? "today-row-dirty" : ""
     ].filter(Boolean).join(" ");
     const selection = options.managed
-      ? `<td class="selection-cell"><input type="checkbox" data-form-ledger-select="${escapeAttribute(id)}" aria-label="Select ${escapeAttribute(recordReference(row))}"${state.selectedFormRecordIds.has(id) ? " checked" : ""}${editing ? " disabled" : ""}></td>`
+      ? (id ? `<td class="selection-cell"><input type="checkbox" data-form-ledger-select="${escapeAttribute(id)}" aria-label="Select ${escapeAttribute(recordReference(row))}"${state.selectedFormRecordIds.has(id) ? " checked" : ""}${editing ? " disabled" : ""}></td>` : '<td class="selection-cell"></td>')
       : "";
     return `
       <tr data-form-ledger-row="${escapeAttribute(id)}" class="${classes}">
         ${selection}
         ${columns.map(([field, label]) => `<td>${editing
           ? formRecordEditor(row, field, label, draft)
-          : escapeHtml(cellValue(row, field))}</td>`).join("")}
+          : (state.category === "site_sample" && field === "photo_link" && id
+            ? `<a href="./site_water_sample_photos.html?id=${encodeURIComponent(id)}">View / add</a>`
+            : state.category === "process" && field === "has_photo" && Boolean(row.has_photo) && id
+            ? `<a href="./process_record_photos.html?id=${encodeURIComponent(id)}">View photos</a>`
+            : state.category === "stock" && field === "photo_count" && id !== "null"
+            ? `<a href="./stock_record_photos.html?id=${encodeURIComponent(id)}">${(Array.isArray(row.photo_attachments) ? row.photo_attachments.length : Number(row.photo_count || 0))} photo(s)</a>`
+            : escapeHtml(cellValue(row, field)))}</td>`).join("")}
       </tr>`;
   }).join("");
 }
@@ -1413,6 +1432,24 @@ function toggleAllFormRecords(event) {
   renderAllRows();
 }
 
+function selectedLedgerStockBatch() {
+  if (state.category !== "stock") return null;
+  const rows = state.rows.filter((row) => state.selectedFormRecordIds.has(String(row.id)));
+  if (!rows.length || rows.some((row) => row.record_type !== "initial" || !row.batch_submission_id || !row.id)) return null;
+  const id = rows[0].batch_submission_id;
+  return rows.every((row) => row.batch_submission_id === id) ? id : null;
+}
+
+function openSelectedLedgerStockBatch() {
+  if (!canManageFormRecords() || state.editingFormRecordIds.size) return;
+  const id = selectedLedgerStockBatch();
+  if (!id) return;
+  const url = new URL("./stabilization_packing.html", window.location.href);
+  url.searchParams.set("edit_batch", id);
+  url.searchParams.set("return_to", "./records.html" + window.location.search);
+  window.location.assign(url.href);
+}
+
 function updateFormRecordSelectionUi() {
   if (!els.formLedgerEditActions) return;
   const canManage = canManageFormRecords();
@@ -1424,6 +1461,9 @@ function updateFormRecordSelectionUi() {
   els.formLedgerStartEdit.hidden = editing;
   els.formLedgerStartEdit.disabled = !selected;
   els.formLedgerStartEdit.textContent = selected > 1 ? `Edit ${selected}` : "Edit";
+  const batchId = !editing && canManage ? selectedLedgerStockBatch() : null;
+  els.formLedgerEditBatch.hidden = !batchId;
+  els.formLedgerEditBatch.disabled = !batchId;
   els.formLedgerSaveEdits.hidden = !editing;
   els.formLedgerSaveEdits.disabled = !dirty;
   els.formLedgerSaveEdits.textContent = dirty > 1 ? `Save ${dirty}` : "Save";
@@ -1508,7 +1548,7 @@ async function saveFormRecordEdits() {
   els.formLedgerSaveEdits.disabled = true;
   els.formLedgerDiscardEdits.disabled = true;
   setFormRecordActionStatus(`Saving ${updates.length} record${updates.length === 1 ? "" : "s"}...`);
-  const { data, error } = await authClient.rpc("ag_update_daily_form_records", {
+  const { data, error } = await authClient.rpc("ag_update_daily_form_records_with_stock_ecoli", {
     p_record_type: state.category,
     p_updates: updates
   });
@@ -1579,13 +1619,11 @@ function formRecordDraft(row) {
       temperature_c: nullableValue(row.temperature_c),
       salinity_value: nullableValue(row.salinity_value),
       salinity_unit: row.salinity_unit || "PSU",
+      ph_value: nullableValue(row.ph_value),
+      dissolved_oxygen_mg_l: nullableValue(row.dissolved_oxygen_mg_l),
       tds_value: nullableValue(row.tds_value),
       tds_unit: row.tds_unit || "mg/L",
       electrical_conductivity_ms_cm: nullableValue(row.electrical_conductivity_ms_cm),
-      e_coli_sample_taken: row.e_coli_sample_taken === null
-        || row.e_coli_sample_taken === undefined
-        ? ""
-        : String(Boolean(row.e_coli_sample_taken)),
       recorded_by_name: row.recorded_by_name || "",
       notes: row.notes || ""
     };
@@ -1606,6 +1644,8 @@ function formRecordDraft(row) {
     salinity_unit: row.salinity_unit || "PSU",
     ph_value: nullableValue(row.ph_value),
     electrical_conductivity_ms_cm: nullableValue(row.electrical_conductivity_ms_cm),
+    e_coli_sample_taken: row.e_coli_sample_taken === null || row.e_coli_sample_taken === undefined
+      ? "" : String(Boolean(row.e_coli_sample_taken)),
     recorded_by_name: row.recorded_by_name || "",
     notes: row.notes || ""
   };
@@ -1638,10 +1678,11 @@ function serializeFormRecordDraft(row, draft) {
       temperature_c: numberOrNull(draft.temperature_c),
       salinity_value: numberOrNull(draft.salinity_value),
       salinity_unit: draft.salinity_unit,
+      ph_value: numberOrNull(draft.ph_value),
+      dissolved_oxygen_mg_l: numberOrNull(draft.dissolved_oxygen_mg_l),
       tds_value: numberOrNull(draft.tds_value),
       tds_unit: draft.tds_unit,
       electrical_conductivity_ms_cm: numberOrNull(draft.electrical_conductivity_ms_cm),
-      e_coli_sample_taken: booleanOrNull(draft.e_coli_sample_taken),
       recorded_by_name: draft.recorded_by_name.trim(),
       notes: textOrNull(draft.notes)
     };
@@ -1660,6 +1701,7 @@ function serializeFormRecordDraft(row, draft) {
     salinity_unit: draft.salinity_unit,
     ph_value: numberOrNull(draft.ph_value),
     electrical_conductivity_ms_cm: numberOrNull(draft.electrical_conductivity_ms_cm),
+    e_coli_sample_taken: booleanOrNull(draft.e_coli_sample_taken),
     recorded_by_name: draft.recorded_by_name.trim(),
     notes: textOrNull(draft.notes)
   };
@@ -1690,10 +1732,11 @@ function formRecordEditor(row, field, label, draft) {
     if (field === "salinity_value") {
       return formRecordMeasurement(id, "salinity_value", draft.salinity_value, "salinity_unit", draft.salinity_unit, ["PSU", "ppt"], label);
     }
+    if (field === "ph_value" || field === "dissolved_oxygen_mg_l") return formRecordNumberInput(id, field, draft[field], label);
     if (field === "tds_value") {
       return formRecordMeasurement(id, "tds_value", draft.tds_value, "tds_unit", draft.tds_unit, ["mg/L", "g/L", "ppt"], label);
     }
-    if (field === "e_coli_sample_taken") return formRecordBooleanSelect(id, field, draft[field], label);
+    if (field === "photo_link") return `<a href="./site_water_sample_photos.html?id=${encodeURIComponent(id)}">View / add</a>`;
     if (field === "recorded_by_name") return formRecordInput(id, field, draft[field], "text", label, { required: true, maxlength: 160 });
     if (field === "notes") return formRecordInput(id, field, draft[field], "text", label, { maxlength: 1000 });
   } else {
@@ -1717,6 +1760,7 @@ function formRecordEditor(row, field, label, draft) {
     if (field === "ph_value" || field === "electrical_conductivity_ms_cm") {
       return formRecordNumberInput(id, field, draft[field], label);
     }
+    if (field === "e_coli_sample_taken") return formRecordBooleanSelect(id, field, draft[field], label);
     if (field === "recorded_by_name") return formRecordInput(id, field, draft[field], "text", label, { required: true, maxlength: 160 });
     if (field === "notes") return formRecordInput(id, field, draft[field], "text", label, { maxlength: 1000 });
   }
@@ -1892,7 +1936,7 @@ function cellValue(row, field) {
   if (field === "species") return titleCase(value);
   if (field === "tide_stage") return value ? titleCase(value) : "-";
   if (field === "record_type") {
-    const label = value === "retest" ? "Retest" : "New";
+    const label = value === "retest" ? "Retest" : (value === "removal" ? "Removed" : "New");
     return row.test_sequence ? `${label} ${row.test_sequence}` : label;
   }
   if (field === "community_name_snapshot") {
@@ -1901,6 +1945,13 @@ function cellValue(row, field) {
   if (field === "weight_value") return measurement(value, row.weight_unit);
   if (field === "chemical_dose_value") return stockChemicalSummary(row);
   if (field === "salinity_value") return measurement(value, row.salinity_unit);
+  if (field === "hydrometer_value") return measurement(value, row.hydrometer_scale);
+  if (field === "qc_source" && state.category === "stock") {
+    const hasQc = ["salinity_value", "ph_value", "electrical_conductivity_ms_cm", "brix_value", "hydrometer_value", "e_coli_sample_taken"]
+      .some((key) => row[key] !== null && row[key] !== undefined && row[key] !== "");
+    if (!hasQc) return "-";
+    return value === "bulk_vessel" ? "Bulk vessel" : "Not specified";
+  }
   if (field === "tds_value") return measurement(value, row.tds_unit);
   if (field === "has_photo") return value ? "Yes" : "No";
   if (field === "stabilizer_added" || field === "e_coli_sample_taken") {
@@ -1909,7 +1960,7 @@ function cellValue(row, field) {
     return "-";
   }
   if (field.endsWith("_kg") || field.endsWith("_l") || field.endsWith("_percent")
-    || ["temperature_c", "ph_value", "electrical_conductivity_ms_cm", "number_of_presses"].includes(field)) {
+    || ["temperature_c", "ph_value", "dissolved_oxygen_mg_l", "electrical_conductivity_ms_cm", "number_of_presses"].includes(field)) {
     return formatNumber(value);
   }
   return value === null || value === undefined || value === "" ? "-" : String(value);

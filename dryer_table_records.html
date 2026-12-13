@@ -87,6 +87,19 @@
       margin-bottom: 14px;
     }
 
+    @media (min-width: 761px) {
+      .dryer-payment-table td:nth-child(2),
+      .dryer-payment-ledger-table td:first-child { white-space: nowrap; min-width: 144px; }
+      .dryer-payment-table td:nth-child(2) strong,
+      .dryer-payment-ledger-table td:first-child strong { white-space: nowrap; }
+      .dryer-payment-table td { padding-top: 7px; padding-bottom: 7px; }
+    }
+    #dryerRecordSelectedPayment { display:none !important; }
+    .dryer-payment-review-scroll { overflow-x: auto !important; }
+    .dryer-payment-review-table { min-width: 760px; }
+    .dryer-payment-review-table th,.dryer-payment-review-table td { white-space: nowrap; }
+    .dryer-payment-review-table .review-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .dryer-payment-review-table button { margin: 0; }
     .dryer-payment-table td,
     .dryer-payment-ledger-table td {
       vertical-align: top;
@@ -100,6 +113,130 @@
       margin-top: 6px;
     }
 
+    .dryer-run-summary-row td {
+      padding: 8px 12px 10px;
+      background: #f8fcfb;
+      border-bottom: 1px solid var(--border-soft, #dfeceb);
+    }
+
+    .dryer-run-summary-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px 18px;
+      align-items: start;
+    }
+
+    .dryer-run-summary-item {
+      min-width: 0;
+      line-height: 1.35;
+    }
+
+    .dryer-run-summary-item span {
+      display: block;
+      margin-bottom: 2px;
+      color: var(--text-muted, #688078);
+      font-size: .66rem;
+      font-weight: 700;
+      letter-spacing: .025em;
+      text-transform: uppercase;
+    }
+
+    .dryer-run-summary-item strong {
+      display: block;
+      color: var(--text, #20332e);
+      font-size: .76rem;
+      font-weight: 600;
+      white-space: normal;
+    }
+
+    .dryer-reweigh-list {
+      margin-top: 12px;
+      border-top: 1px solid var(--border-soft, #dfeceb);
+      padding-top: 10px;
+    }
+
+    .dryer-reweigh-list h4 {
+      margin: 0 0 8px;
+      font-size: .78rem;
+    }
+
+    .dryer-reweigh-measurement {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      align-items: baseline;
+      margin: 6px 0;
+      padding: 7px 9px;
+      border-radius: 6px;
+      background: #fff;
+      font-size: .75rem;
+      overflow-wrap: anywhere;
+    }
+
+    .dryer-weather-observations {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      min-width: 132px;
+    }
+
+    .dryer-weather-pill,
+    .dryer-weather-missing {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 3px;
+      padding: 3px 6px;
+      border: 1px solid transparent;
+      border-radius: 999px;
+      font-size: .68rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .dryer-weather-pill small {
+      font-size: .58rem;
+      font-weight: 700;
+      opacity: .72;
+      text-transform: uppercase;
+    }
+
+    .dryer-weather-sunny {
+      background: #fff5c7;
+      border-color: #eadb85;
+      color: #725b09;
+    }
+
+    .dryer-weather-cloudy {
+      background: #edf2f3;
+      border-color: #cbd7d9;
+      color: #506267;
+    }
+
+    .dryer-weather-rainy {
+      background: #e3f0fb;
+      border-color: #bad5eb;
+      color: #315f7e;
+    }
+
+    .dryer-weather-mixed {
+      background: #f1eaf8;
+      border-color: #d8c7e8;
+      color: #654f78;
+    }
+
+    .dryer-weather-other {
+      background: #f5f7f6;
+      border-color: #dce5e2;
+      color: #596b65;
+    }
+
+    .dryer-weather-missing {
+      background: transparent;
+      border-color: var(--border-soft, #dfeceb);
+      color: var(--text-muted, #688078);
+      font-weight: 500;
+    }
+
     @media (max-width: 980px) {
       .dryer-payment-selection-grid,
       .dryer-payment-detail-grid,
@@ -110,8 +247,13 @@
       .dryer-payment-selection-panel .button-row {
         justify-content: flex-start;
       }
+
+      .dryer-run-summary-grid {
+        grid-template-columns: 1fr 1fr;
+      }
     }
   </style>
+  <link rel="stylesheet" href="./assets/css/dryer_payments_mobile.css?v=1">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -213,11 +355,12 @@
                   <th>Dry kg</th>
                   <th>Weight loss</th>
                   <th>Drying time</th>
+                  <th>Weather observation</th>
                   <th>Photos</th>
                 </tr>
               </thead>
               <tbody id="dryerRecordRows">
-                <tr><td colspan="10" class="empty-state">Loading dryer table records...</td></tr>
+                <tr><td colspan="11" class="empty-state">Loading dryer table records...</td></tr>
               </tbody>
             </table>
           </div>
@@ -283,8 +426,9 @@
                   <span id="dryerPaymentSelectedCount" class="status-pill">0 days selected</span>
                 </div>
                 <div class="button-row compact-actions">
+                  <button id="dryerSelectApprovedUnpaid" type="button">Select approved &amp; unpaid</button>
                   <button id="dryerClearPaymentSelection" type="button">Clear selection</button>
-                  <button id="dryerRecordSelectedPayment" type="button">Record payment</button>
+                  <button id="dryerRecordSelectedPayment" type="button" hidden aria-hidden="true">Record payment</button>
                 </div>
               </div>
               <div class="dryer-payment-selection-grid">
@@ -305,6 +449,13 @@
                   <input id="dryerPaymentNote" type="text" maxlength="2000" placeholder="Optional">
                 </label>
               </div>
+            </div>
+
+            <div id="dryerApprovalToolbar" class="button-row compact-actions" hidden>
+              <button id="dryerSelectAllApprovals" type="button">Select all for approval</button>
+              <span id="dryerApprovalSelectedCount" class="status-pill">0 selected for approval</span>
+              <button id="dryerClearApprovalSelection" type="button" disabled>Clear approval selection</button>
+              <button id="dryerApproveSelected" type="button" disabled>Approve selected (0)</button>
             </div>
 
             <div class="responsive-table-wrap">
@@ -365,6 +516,14 @@
             </form>
             <p id="dryerAdvanceStatus" class="admin-status" aria-live="polite"></p>
 
+            <h3>Saved payment reviews</h3>
+            <div class="responsive-table-wrap dryer-payment-review-scroll">
+              <table class="management-table admin-data-table dryer-payment-review-table">
+                <thead><tr><th>Activity period</th><th>Research Assistant</th><th>Status</th><th>Amount due</th><th>Days</th><th>Batch</th><th>Actions</th></tr></thead>
+                <tbody id="dryerPaymentReviewRows"><tr><td colspan="7" class="empty-state">No saved reviews yet.</td></tr></tbody>
+              </table>
+            </div>
+            <h3>Completed payments &amp; advances</h3>
             <div class="responsive-table-wrap">
               <table class="management-table admin-data-table dryer-payment-ledger-table">
                 <thead>
@@ -391,8 +550,10 @@
     </section>
   </main>
 
-  <script type="module" src="./assets/js/fixed_table_scrollbar.js?v=1"></script>
-  <script type="module" src="./assets/js/dryer_table_records.js?v=4"></script>
-  <script type="module" src="./assets/js/dryer_table_payments.js?v=2"></script>
+  <script type="module" src="./assets/js/fixed_table_scrollbar.js?v=2"></script>
+  <script type="module" src="./assets/js/dryer_table_records.js?v=8"></script>
+  <script type="module" src="./assets/js/dryer_table_analysis.js?v=14"></script>
+  <script type="module" src="./assets/js/dryer_table_payments.js?v=7-unapprove"></script>
+  <script type="module" src="./assets/js/dryer_payment_ui_refinement.js?v=4"></script>
 </body>
 </html>

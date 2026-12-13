@@ -8,6 +8,8 @@
   <title>BioStim Stock Record - Seaweed Harvest</title>
   <link rel="stylesheet" href="./assets/css/ag.css">
   <link rel="stylesheet" href="./assets/css/form_foundation.css?v=2">
+  <link rel="stylesheet" href="./assets/css/stock_photos.css?v=2">
+  <link rel="stylesheet" href="./assets/css/mawimbi_photo_actions.css">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -41,6 +43,7 @@
           <h2>BioStim Stock Record</h2>
           <div class="form-panel-actions">
             <a class="button-link compact-button" href="./today.html?records=stock-record">Today's Intake</a>
+            <a class="button-link compact-button" href="./records.html">Stock records</a>
             <button id="favoritePackingForm" class="form-favorite-action" type="button" aria-pressed="false" aria-label="Add BioStim Stock Record to dashboard" title="Add BioStim Stock Record to dashboard">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-lucide="star" aria-hidden="true"><path d="m12 2.8 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3-4.6-4.4 6.3-.9L12 2.8Z"></path></svg>
             </button>
@@ -82,6 +85,12 @@
               <span id="cartonSerialHint" class="standard-field-hint">Next carton number. You can type over it.</span>
             </label>
             <datalist id="existingCartonSerials"></datalist>
+            <label id="packingRetestTargetField" hidden>Which physical carton is being retested?
+              <select id="packingRetestTarget">
+                <option value="">Select physical carton</option>
+              </select>
+              <span class="standard-field-hint">Only needed when several cartons share the same printed serial.</span>
+            </label>
             <label><span id="packedOnLabel">Date</span>
               <input id="packedOn" type="date" required>
             </label>
@@ -176,9 +185,35 @@
               <label>EC (mS/cm)
                 <input id="packingEc" type="number" min="0" max="500" step="0.01" inputmode="decimal">
               </label>
+              <label>Brix (°Bx)
+                <input id="packingBrix" type="number" min="0" max="55" step="0.01" inputmode="decimal" placeholder="0–55">
+                <span class="standard-field-hint">Digital refractometer reading. Optional.</span>
+              </label>
+              <label>Hydrometer (SG)
+                <input id="packingHydrometer" type="number" min="0.0001" max="10" step="0.0001" inputmode="decimal" placeholder="e.g. 1.025">
+                <span class="standard-field-hint">Specific gravity (SG), unitless. Optional.</span>
+              </label>
+            </div>
+            <div class="standard-choice-field">
+              <span class="standard-field-label">E. coli sample taken (optional)</span>
+              <div class="standard-segmented-control" role="radiogroup" aria-label="Stock E. coli sample taken">
+                <label><input type="radio" name="packingEColiSampleTaken" value="yes"><span>Yes</span></label>
+                <label><input type="radio" name="packingEColiSampleTaken" value="no"><span>No</span></label>
+              </div>
             </div>
           </fieldset>
 
+          <fieldset class="stock-photo-field">
+            <legend>Stock / QC photos</legend>
+<div class="standard-photo-toolbar mawimbi-photo-toolbar">
+  <button id="packingTakePhoto" class="standard-photo-action" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4 16 6h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3l1.5-2z"></path><circle cx="12" cy="13" r="3"></circle></svg><span>Take photo</span></button>
+  <button id="packingChoosePhotos" class="standard-photo-action" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><path d="m21 15-5-5L5 21"></path></svg><span>Choose photos</span></button>
+</div>
+  <input id="packingPhotoFiles" class="standard-hidden-file" type="file" accept="image/*" multiple tabindex="-1" aria-hidden="true">
+  <input id="packingCameraPhoto" class="standard-hidden-file" type="file" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
+            <div id="packingPhotoPreview" class="stock-photo-preview"></div>
+            <p id="packingPhotoStatus" class="standard-photo-status" aria-live="polite">0 of 2 photos</p>
+          </fieldset>
           <label class="packing-notes-field">Notes
             <textarea id="packingNotes" rows="2" maxlength="1000"></textarea>
           </label>
@@ -187,10 +222,15 @@
             <button id="savePackingRecord" type="submit">Save BioStim record</button>
             <button id="clearPackingRecord" type="button">Clear</button>
             <p id="packingRecordStatus" class="admin-status" aria-live="polite"></p>
+            <a id="packingSavedPhotoLink" href="#" hidden>View / add photos to saved record</a>
           </div>
         </form>
 
         <form id="packingBatchForm" class="stock-record-form packing-batch-form standard-form standard-form-linear-layout" role="tabpanel" aria-labelledby="packingBatchTab" data-packing-entry-panel="batch" hidden>
+          <div id="packingBatchEditNotice" class="admin-status" role="status" hidden>
+            Editing existing batch. <a id="packingBatchEditCancel" href="./records.html?category=stock&view=all">Cancel and return to records</a>
+            <span id="packingBatchEditWarning"></span>
+          </div>
           <label class="packing-recorder-field form-recorder-field">
             <span>Recorded by</span>
             <input id="packingBatchRecordedBy" type="text" maxlength="160" autocomplete="name" required>
@@ -220,6 +260,7 @@
                 <select id="packingBatchVolumeUnit" aria-label="Batch volume unit"><option value="L" selected>L</option><option value="mL">mL</option></select>
               </span>
             </label>
+            <p id="packingBatchVolumePreview" class="standard-field-hint" role="status" aria-live="polite">Enter the volume in each container to see the batch total.</p>
           </fieldset>
 
           <fieldset>
@@ -283,6 +324,39 @@
             </div>
           </fieldset>
 
+          <fieldset>
+            <legend>QC measurements — bulk vessel</legend>
+            <p class="standard-field-hint">Measure the mixed vessel before filling containers. The readings entered here will be associated with every container in this batch, not counted as individual container tests.</p>
+            <div class="packing-qc-grid">
+              <label>Salinity
+                <span class="standard-input-group standard-input-group-unit">
+                  <input id="packingBatchSalinity" type="number" min="0" max="100" step="0.01" inputmode="decimal">
+                  <select id="packingBatchSalinityUnit" aria-label="Batch salinity unit"><option value="PSU">PSU</option><option value="ppt">ppt</option></select>
+                </span>
+              </label>
+              <label>pH
+                <input id="packingBatchPh" type="number" min="0" max="14" step="0.01" inputmode="decimal">
+              </label>
+              <label>EC (mS/cm)
+                <input id="packingBatchEc" type="number" min="0" max="500" step="0.01" inputmode="decimal">
+              </label>
+              <label>Brix (°Bx)
+                <input id="packingBatchBrix" type="number" min="0" max="55" step="0.01" inputmode="decimal">
+              </label>
+              <label>Hydrometer (SG)
+                <input id="packingBatchHydrometer" type="number" min="0.0001" max="10" step="0.0001" inputmode="decimal" placeholder="e.g. 1.0250">
+                <span class="standard-field-hint">Specific gravity (SG), e.g. 1.025. Record meter ID and calibration reference in Notes if available.</span>
+              </label>
+            </div>
+            <div class="standard-choice-field">
+              <span class="standard-field-label">E. coli sample taken — bulk vessel (optional)</span>
+              <div class="standard-segmented-control" role="radiogroup" aria-label="Bulk vessel E. coli sample taken">
+                <label><input type="radio" name="packingBatchEColiSampleTaken" value="yes"><span>Yes</span></label>
+                <label><input type="radio" name="packingBatchEColiSampleTaken" value="no"><span>No</span></label>
+              </div>
+            </div>
+          </fieldset>
+
           <label class="packing-notes-field">Notes
             <textarea id="packingBatchNotes" rows="2" maxlength="1000"></textarea>
           </label>
@@ -312,9 +386,9 @@
         <div><span>Recorded by</span><strong id="printPackingRecordedBy"></strong></div>
         <div><span>Chemicals</span><strong id="printPackingChemical">Sodium benzoate; Citric acid</strong></div>
       </div>
-      <table class="ag-print-table ag-print-packing-table" data-pdf-widths="3,7,13,10,7,8,5,6,7,8,9,17">
+      <table class="ag-print-table ag-print-packing-table" data-pdf-widths="3,7,9,8,7,7,5,5,6,7,6,7,9,14">
         <colgroup>
-          <col><col><col><col><col><col><col><col><col><col><col><col>
+          <col><col><col><col><col><col><col><col><col><col><col><col><col><col>
         </colgroup>
         <thead>
           <tr>
@@ -326,13 +400,15 @@
             <th id="printPackingSalinityHeader" scope="col" data-pdf-unit="PSU">Salinity</th>
             <th scope="col">pH</th>
             <th scope="col" data-pdf-unit="mS/cm">EC</th>
+            <th scope="col" data-pdf-unit="°Bx">Brix</th>
+            <th scope="col">Hydrometer (SG)</th>
             <th scope="col">Chemicals Y/N</th>
             <th id="printPackingDoseHeader" scope="col" data-pdf-unit="g/container">Dose</th>
             <th scope="col">Recorded by</th>
             <th scope="col">Notes</th>
           </tr>
         </thead>
-        <tbody data-print-rows="20" data-print-columns="12"></tbody>
+        <tbody data-print-rows="20" data-print-columns="14"></tbody>
       </table>
       <footer class="ag-print-footer">
         <div><span>Entered into system by</span><strong></strong></div>
@@ -342,6 +418,6 @@
     </article>
   </section>
   <script type="module" src="./assets/js/admin_page.js?v=35"></script>
-  <script type="module" src="./assets/js/stabilization_packing_form.js?v=14"></script>
+  <script type="module" src="./assets/js/stabilization_packing_form.js?v=23"></script>
 </body>
 </html>
