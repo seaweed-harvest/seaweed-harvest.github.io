@@ -41,7 +41,7 @@ test('no bay warning is inline and no capture or network call occurs',async()=>{
 });
 test('accessible print button, hidden intact trials, stable config key and inline warnings',()=>{
  const html=read('dryer_table.html'),css=read('assets/css/dryer_table.css'),lang=read('assets/js/dryer_table_language.js');
- assert.match(html,/<details id="dryingTrials"[^>]+hidden>/);
+ assert.match(html,/<details id="dryingTrials"[^>]+\bhidden(?:\s|>)/);
  assert.match(html,/id="batiTrialsBody"/);
  assert.match(html,/id="topPrintPdf"[^>]+data-i18n-aria-label="action.printPdf"[^>]*><svg/);
  assert.match(html,/value="cover_open_back_open"[^>]*>Cover Up</);
