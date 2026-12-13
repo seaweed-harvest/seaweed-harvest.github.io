@@ -1248,11 +1248,12 @@ export function createProjectLibrary(client,root,kind){
       updatePhotoSelectionActions();
     }
     const visible=filterLibrary(activeItems,filters).filter(i=>!favoritesOnly||i.is_favourite);
-    if(filters.project||filters.search||activeFilters||favoritesOnly){
+    if(filters.project||filters.search||activeFilters||favoritesOnly||(!viewTrash&&photoView==="map")){
       const count=add(root,"div","library-results-line");
       add(count,"span","",visible.length+" shown"+(!canEdit?" · Read only":""));
       const reset=button(count,"Clear filters",()=>{
-        filters={};favoritesOnly=false;photoLimit=photoBatchSize;draw();
+        filters={};favoritesOnly=false;photoLimit=photoBatchSize;
+        releasePhotoMap();mapState=null;draw();
       });reset.classList.add("library-reset-filters");
     }
     // Keep the upload form above an indefinitely growing gallery.
@@ -1264,10 +1265,10 @@ export function createProjectLibrary(client,root,kind){
       "Photo locations map":photoView==="grid"?"Photo thumbnails":"Photo list");
     if(mapMode){
       const ticket=mapTicket;
-      import("./cosme_photo_map.mjs?v=2").then(async module=>{
+      import("./cosme_photo_map.mjs?v=3").then(async module=>{
         if(ticket!==mapTicket||!gallery.isConnected)return;
         const rendered=await module.createPhotoMap({
-          client,host:gallery,photos:visible,bucket:LIBRARY_BUCKET,
+          client,host:gallery,photos:visible,totalPhotos:activeItems,bucket:LIBRARY_BUCKET,
           initialView:mapState,onViewChange:view=>{if(ticket===mapTicket)mapState=view;},
           onOpen:item=>openFile(item)
         });
