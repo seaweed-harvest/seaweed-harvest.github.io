@@ -1,4 +1,4 @@
-const CACHE_VERSION = "seaweed-harvest-collection-v195-retain-previews";
+const CACHE_VERSION = "seaweed-harvest-collection-v197-dryer-t8";
 const NETWORK_TIMEOUT_MS = 5000;
 const APP_SHELL = [
   "./",

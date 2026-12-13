@@ -42,3 +42,22 @@ export function nurserySiteDisplayLabel(siteCode,siteName=""){
   if(code==="TB-SF1/R1")return "Tumbe · Shore A";
   return mkwiroRaftDisplayLabel(code,siteName);
 }
+
+// Short field labels for the nursery entry UI; retain the original descriptive
+// helper for other consumers and preserve every site identifier.
+const REEF_FIELD_LABELS = Object.freeze({
+  "MK-R1": "Raft C",
+  "MK-R2": "Raft A",
+  "MK-R3": "Raft B",
+  "MK-SF1/R1": "Off-bottom C",
+  "MK-SF2/R2": "Off-bottom A",
+  "MK-SF3/R3": "Off-bottom B",
+  "TB-R1": "Raft A",
+  "TB-R2": "Raft B",
+  "TB-SF1/R1": "Off-bottom A",
+  "TB-SF2/R2": "Off-bottom B"
+});
+export function reefSiteDisplayLabel(siteCode, siteName = "") {
+  const code = String(siteCode || "").trim().toUpperCase();
+  return REEF_FIELD_LABELS[code] || String(siteName || "").trim() || code;
+}

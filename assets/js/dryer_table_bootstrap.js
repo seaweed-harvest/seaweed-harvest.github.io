@@ -59,9 +59,9 @@ async function initializeDryerTablePage() {
       returnPage: "dryer_table.html"
     });
 
-    const shedLocations = await import("./dryer_table_shed_locations.js?v=3");
+    const shedLocations = await import("./dryer_table_shed_locations.js?v=4-t8");
     await import("./dryer_table_open_edit.js?v=3");
-    await import("./dryer_table_form.js?v=8");
+    await import("./dryer_table_form.js?v=9-capture-ui");
     shedLocations.setupDryerShedLocations();
     await import("./dryer_table_ra_name.js?v=3");
   } catch (error) {

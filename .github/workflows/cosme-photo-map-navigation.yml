@@ -1,0 +1,31 @@
+name: COSME photo map navigation checks
+on:
+  pull_request:
+    paths:
+      - 'assets/js/cosme_photo_map*.mjs'
+      - 'assets/js/cosme_project_library.mjs'
+      - 'assets/js/cosme_metrics_page.js'
+      - 'assets/css/cosme_photo_map.css'
+      - 'cosme_metrics.html'
+      - 'tests/cosme_photo_map.test.mjs'
+      - 'tests/cosme_photo_map_browser.test.mjs'
+      - '.github/workflows/cosme-photo-map-navigation.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check assets/js/cosme_photo_map.mjs
+          node --check assets/js/cosme_project_library.mjs
+          node --test tests/cosme_photo_map.test.mjs
+      - name: Real browser navigation (synthetic photos)
+        run: |
+          npm install --no-save --ignore-scripts --no-package-lock playwright-core@1.55.0
+          CHROME_BIN="$(command -v google-chrome)" node tests/cosme_photo_map_browser.test.mjs

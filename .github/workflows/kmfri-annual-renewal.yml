@@ -1,0 +1,25 @@
+name: KMFRI annual tide renewal
+on:
+  pull_request:
+    paths:
+      - 'scripts/kmfri_annual_tides.py'
+      - 'tests/kmfri_annual_tides_test.py'
+      - '.github/workflows/kmfri-annual-renewal.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '15 5 * 12,1 1'
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test annual import validation
+        run: python3 tests/kmfri_annual_tides_test.py
+      - name: Check official publisher index (scheduled or manual only)
+        if: github.event_name != 'pull_request'
+        run: |
+          echo '### Official KMFRI tide-table candidate check' >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/kmfri_annual_tides.py check-source | tee -a "$GITHUB_STEP_SUMMARY"
