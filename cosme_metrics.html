@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Project Summary — Seaweed Harvest</title>
+  <link rel="stylesheet" href="./assets/css/ag.css">
+  <link rel="stylesheet" href="./assets/css/cosme_metrics.css?v=17">
+  <link rel="stylesheet" href="./assets/css/cosme_metrics_timeline.css?v=2">
+  <link rel="stylesheet" href="./assets/css/cosme_project_journal.css?v=3">
+  <link rel="stylesheet" href="./assets/css/cosme_finances.css?v=5">
+  <link rel="stylesheet" href="./assets/css/cosme_project_library.css?v=18">
+  <link rel="stylesheet" href="./assets/css/cosme_photo_map.css?v=2">
+  <link rel="stylesheet" href="./assets/css/cosme_metric_evidence_review.css?v=1">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./favicon.ico" sizes="any">
+  <link rel="icon" href="./assets/images/seaweed-harvest-icon-192.png" type="image/png" sizes="192x192">
+  <script type="module" src="./assets/js/pwa_bootstrap.js"></script>
+</head>
+<body class="admin-console-page cosme-metrics-page" data-auth-pending>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <div>
+        <p class="eyebrow">COSME · Project reference</p>
+        <h1>Project Summary</h1>
+      </div>
+      <div class="header-actions admin-header-controls">
+        <nav class="app-nav" aria-label="Main navigation">
+          <a href="./home.html">Home</a>
+        </nav>
+      </div>
+    </div>
+  </header>
+  <main class="app-shell admin-shell admin-layout">
+    <aside id="cosmeSidebar" class="admin-sidebar" aria-label="Application menu"></aside>
+    <section class="admin-content admin-page-section metrics-content">
+      <div class="metrics-head">
+        <div>
+          <h2>Project Metrics Register</h2>
+        </div>
+        <div class="metrics-caption">
+          <div id="accessRole">Checking access…</div>
+          <div id="releaseCaption"></div>
+        </div>
+      </div>
+      <p id="status" class="metrics-status" role="status">Loading project metrics…</p>
+      <div id="app" hidden>
+        <nav class="metrics-tabs" aria-label="Metrics views">
+          <button type="button" class="tab" data-tab="overview" aria-selected="true">Overview</button>
+          <button type="button" class="tab" data-tab="register" aria-selected="false">All metrics</button>
+          <button type="button" class="tab" data-tab="timeline" aria-selected="false">Timeline</button>
+          <button type="button" class="tab" data-tab="journal" aria-selected="false">Journal</button>
+          <button type="button" class="tab" data-tab="finances" aria-selected="false">Finances</button>
+          <button type="button" class="tab" data-tab="reports" aria-selected="false">Reports</button>
+          <button type="button" class="tab" data-tab="photos" aria-selected="false">Photos</button>
+          <button type="button" class="tab" data-tab="history" aria-selected="false">Releases</button>
+        </nav>
+        <section id="overview">
+          <div id="activityCards" class="metrics-summary-grid"></div>
+          <div class="metrics-panel metrics-register-overview">
+            <h3>Register at a glance</h3>
+            <div id="overviewRegisterFacts" class="metrics-register-facts" aria-live="polite"></div>
+          </div>
+        </section>
+        <section id="current" hidden>
+          <div class="metrics-panel metrics-connections-panel">
+            <h3>Current data</h3>
+            <div id="metricsConnectionStatus" class="metrics-connection-list" aria-live="polite"></div>
+          </div>
+            <div id="currentDryerMetrics" class="metrics-current-coverage" aria-live="polite"></div>
+            <div id="currentNurseryCoverage" class="metrics-current-coverage" aria-live="polite"></div>
+            <div id="currentNurseryGrowth" class="metrics-current-coverage" aria-live="polite"></div>
+            <div id="currentMawimbiOperations" class="metrics-current-coverage" aria-live="polite"></div>
+            <div id="currentMawimbiStockQc" class="metrics-current-coverage" aria-live="polite"></div>
+            <div id="currentMawimbiTraceability" class="metrics-current-coverage" aria-live="polite"></div>
+        </section>
+        <section id="timeline" hidden>
+          <div class="metrics-panel"><div id="metricsTimeline" aria-live="polite"></div></div>
+        </section>
+        <section id="journal" hidden aria-label="Project journal">
+          <div id="projectJournal"></div>
+        </section>
+        <section id="register" hidden>
+          <div class="metrics-panel">
+            <div class="metrics-toolbar">
+              <label class="metrics-search">Search
+                <input id="search" type="search" autocomplete="off" placeholder="Search metrics…">
+              </label>
+              <button type="button" id="mobileFiltersToggle" class="metrics-mobile-toggle" aria-expanded="false" aria-controls="mobileFilters">Filters <span aria-hidden="true">⌄</span></button>
+              <div class="metrics-filter-controls" id="mobileFilters">
+                <label>Activity
+                  <select id="activity"><option value="">All activities</option></select>
+                </label>
+                <div class="metrics-category-control">
+                  <span class="metrics-filter-label">Category</span>
+                  <details class="metrics-columns metrics-category-menu" id="categoryMenu">
+                    <summary id="categorySummary" role="button" aria-label="Filter metrics by category">All categories</summary>
+                    <div class="metrics-column-options metrics-category-options" id="categoryOptions" aria-label="Select categories"></div>
+                  </details>
+                </div>
+                <label class="metrics-check"><input type="checkbox" id="featured">Top Picks</label>
+                <label class="metrics-check" title="Show only metrics with validated current values or related operational data"><input type="checkbox" id="linkedOnly"> Linked data</label>
+                <label class="metrics-check" title="On the latest release, show verified current Seaweed Harvest values in place of published snapshots"><input type="checkbox" id="showLiveValues" checked> Current values</label>
+              </div>
+              <button type="button" id="mobileActionsToggle" class="metrics-mobile-toggle" aria-expanded="false" aria-controls="registerActions">Actions <span aria-hidden="true">⌄</span></button>
+              <div class="metrics-action-controls" id="registerActions">
+                <button id="refreshLiveValues" type="button" class="metrics-button" title="Recheck current Seaweed Harvest records">Refresh live</button>
+                <details class="metrics-columns metrics-hidden-menu" id="hiddenMetricMenu">
+                  <summary id="hiddenMetricSummary" role="button">Hidden</summary>
+                  <div class="metrics-column-options metrics-hidden-list">
+                    <div id="hiddenMetricList"></div>
+                    <button type="button" id="restoreAllHidden" class="metrics-button">Show all hidden</button>
+                  </div>
+                </details>
+                <details class="metrics-columns" id="columnMenu">
+                  <summary role="button">Columns</summary>
+                  <div id="columnOptions" class="metrics-column-options" aria-label="Visible columns"></div>
+                </details>
+                <button id="reset" type="button" class="metrics-button">Reset</button>
+                <button id="exportCsv" type="button" class="metrics-button primary">Export CSV</button>
+              </div>
+              <div class="metrics-mobile-quick-filters" aria-label="Quick metric filters">
+                <button type="button" id="mobileLiveOnly" aria-pressed="false">Live only</button>
+                <button type="button" id="mobileTopPicks" aria-pressed="false">Top picks</button>
+              </div>
+            </div>
+            <div class="metrics-count-line">
+              <div id="count" class="metrics-count" aria-live="polite"></div>
+              <label class="metrics-sort-label">Sort
+                <select id="sortChoice" aria-label="Sort metrics">
+                  <option value="metricType">Metric type</option>
+                  <option value="title">Metric name</option>
+                  <option value="id">Original order</option>
+                  <option value="column" disabled>Sorted by table column</option>
+                </select>
+              </label>
+            </div>
+            <p id="liveValueNotice" class="metrics-small-note metrics-live-notice" aria-live="polite" hidden></p>
+            <p id="picksStatusRegister" class="metrics-small-note" role="status" hidden></p>
+            <div id="mobileMetricList" class="metrics-mobile-list" aria-label="Metrics"></div>
+            <div id="metricScrollArea" class="metrics-table-wrap responsive-table-wrap">
+              <table class="management-table metrics-table">
+                <thead><tr id="metricHead"></tr></thead>
+                <tbody id="rows"></tbody>
+              </table>
+            </div>
+            <div id="metricsStickyScroll" class="metrics-sticky-scroll" aria-label="Horizontal scrollbar for All Metrics" role="region" tabindex="0" hidden><div id="metricsStickyWidth"></div></div>
+            <p id="empty" class="metrics-small-note" hidden>No matching metrics.</p>
+          </div>
+        </section>
+        <section id="proposals" hidden aria-label="Unpublished MCP metric proposals">
+          <div class="metric-proposals-toolbar">
+            <button type="button" id="refreshMetricDrafts" class="metrics-button">Refresh proposals</button>
+          </div>
+          <div id="metricProposalReview" class="metrics-panel"></div>
+        </section>
+        <section id="finances" hidden aria-label="Project finance costs">
+          <div id="cosmeFinances"></div>
+        </section>
+        <section id="reports" hidden aria-label="Project reports"><div id="projectReports"></div></section>
+        <section id="photos" hidden aria-label="Project photos"><div id="projectPhotos"></div></section>
+        <section id="history" hidden>
+          <div class="metrics-panel">
+            <h3>Release history</h3>
+            <div class="metrics-release-toolbar">
+              <label>Version<select id="version"></select></label>
+              <button type="button" id="selectVersion" class="metrics-button">Open selected release</button>
+            </div>
+            <p id="historyInfo" class="metrics-small-note"></p>
+            <p class="metrics-small-note">This view opens immutable published releases. New releases are prepared and verified separately, then published with owner approval; editing Top Picks or refreshing current data does not rewrite an earlier release.</p>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+  <div id="veil" class="metrics-detail-veil" role="dialog" aria-modal="true" aria-labelledby="metricTitle">
+    <div class="metrics-detail-panel">
+      <div class="metrics-detail-top">
+        <div><p class="eyebrow">Metric details</p><h2 id="metricTitle"></h2></div>
+        <button type="button" id="detailStar" class="metrics-star" disabled aria-label="Shared Top Pick">☆</button>
+        <button type="button" id="close" class="metrics-button">Close</button>
+      </div>
+      <div id="metricEvidence"></div>
+      <section id="metricLinkedPhotos" class="metric-linked-photos" hidden aria-live="polite"></section>
+      <dl id="detail"></dl>
+      <details class="metrics-record-details"><summary>Record details</summary><dl id="metricMetadata"></dl></details>
+    </div>
+  </div>
+  <script type="module" src="./assets/js/cosme_metrics_page.js?v=78"></script>
+</body>
+</html>

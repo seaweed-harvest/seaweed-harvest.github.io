@@ -17,6 +17,7 @@ import {
 import { currentApplicationAccess } from "./platform_access.js?v=1";
 import { transitionTo } from "./app_transition.js";
 import { loadOfflineCollectionAccess } from "./offline_store.js";
+import { connectionErrorMessage, isConnectionError } from "./connection_status.js";
 
 const els = {};
 let activePasswordMode = "";
@@ -25,7 +26,7 @@ document.addEventListener("DOMContentLoaded", () => {
   init().catch((error) => {
     document.body.removeAttribute("data-auth-pending");
     showPanel("login");
-    setStatus(error.message || "Sign-in could not be loaded. Refresh and try again.", "error");
+    setStatus(connectionErrorMessage(error, "Sign-in could not be loaded. Refresh and try again."), "error");
   });
 });
 
@@ -152,7 +153,7 @@ async function handlePasswordUpdate(event) {
     setStatus("Password saved.");
     await routeSignedInUser();
   } catch (error) {
-    setStatus(error.message, "error");
+    setStatus(connectionErrorMessage(error), "error");
   }
 }
 
@@ -167,7 +168,7 @@ async function handleReset(event) {
     await sendPasswordReset(els.resetEmail.value.trim());
     setStatus("If the account exists, a reset link will be sent by the configured email service.");
   } catch (error) {
-    setStatus(error.message, "error");
+    setStatus(connectionErrorMessage(error), "error");
   }
 }
 
@@ -213,12 +214,19 @@ async function routeSignedInUser(options = {}) {
     ? await currentApplicationAccess(true).catch(() => ({}))
     : {};
 
-  const canUseRequestedPage = requestedApp
+  // COSME Metrics has its own private, server-authoritative grant. It must not
+  // depend on broader admin, dashboard, organisation membership or export flags.
+  const metricsRequested = requestedFile === "cosme_metrics.html";
+  const metricsAccess = (metricsRequested || (!requested && profile?.app_role === "platform_user"))
+    ? await authClient.rpc("cosme_metrics_my_access").then(({ data, error }) =>
+        error ? false : Boolean(data?.can_view)
+      ).catch(() => false)
+    : false;
+
+  const canUseRequestedPage = metricsRequested ? metricsAccess : requestedApp
     ? Boolean(applications?.[requestedApp])
     : requestedFile === "my_details.html"
       || requestedFile === "report_subscriptions.html"
-      || (requestedFile === "green-space/ledger.html"
-        && (profile?.app_role === "system_admin" || profile?.can_manage_green_space))
       || profile?.app_role === "system_admin"
       || profile?.can_access_admin
       || (requestedFile === "collection.html" && profile?.can_submit_collection)
@@ -233,7 +241,18 @@ async function routeSignedInUser(options = {}) {
     return;
   }
 
-  const destination = requested && canUseRequestedPage ? `./${requestedPage}` : routeForProfile(profile);
+  if (!requested && profile?.app_role === "platform_user" && !metricsAccess) {
+    const { error } = await authClient.auth.signOut({ scope: "local" });
+    if (error) throw error;
+    window.location.replace("./index.html?account=platform_only");
+    return;
+  }
+
+  const destination = requested && canUseRequestedPage
+    ? `./${requestedPage}`
+    : (!requested && metricsAccess && profile?.app_role === "platform_user"
+      ? "./cosme_metrics.html"
+      : routeForProfile(profile));
 
   if (options.animate === false) {
     window.location.replace(destination);
@@ -273,6 +292,7 @@ function passwordModeTitle(mode) {
 }
 
 function signInErrorMessage(error) {
+  if (isConnectionError(error)) return connectionErrorMessage(error);
   const message = String(error?.message || "").toLowerCase();
   if (message.includes("invalid login credentials") || message.includes("invalid email or password")) {
     return "Username, email, phone number or password is incorrect.";
@@ -286,7 +306,6 @@ function signInErrorMessage(error) {
 
 function safePage(value) {
   const file = String(value || "").replace(/^\.\//, "");
-  if (file === "green-space/ledger.html") return file;
   if (/^tide\/[a-z0-9_.-]+(?:\?[a-z0-9_.=&%+-]*)?$/i.test(file)) return file;
   return /^[a-z0-9_.?=&%-]+$/i.test(file) ? file : "home.html";
 }

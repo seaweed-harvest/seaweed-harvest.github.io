@@ -1,4 +1,4 @@
-const CACHE_VERSION = "seaweed-harvest-collection-v180-dryer-t6-t8-reweigh-pay";
+const CACHE_VERSION = "seaweed-harvest-collection-v196-dryer-t8";
 const NETWORK_TIMEOUT_MS = 5000;
 const APP_SHELL = [
   "./",
@@ -47,6 +47,7 @@ const APP_SHELL = [
   "./assets/css/dataset_dashboard.css",
   "./assets/css/historical_records.css",
   "./assets/css/dryer_table.css",
+  "./assets/css/dryer_payments_mobile.css",
   "./assets/css/form_manager.css",
   "./assets/images/seaweed-harvest-logo.png",
   "./assets/images/seaweed-harvest-icon-1024.png",
@@ -60,6 +61,7 @@ const APP_SHELL = [
   "./assets/images/dryer/dryer-cover-reference.svg",
   "./assets/js/pwa_bootstrap.js",
   "./assets/js/auth_client.js",
+  "./assets/js/connection_status.js",
   "./assets/js/vendor/supabase-js.esm.js",
   "./assets/js/login_page.js",
   "./assets/js/collection_form.js",
@@ -110,6 +112,8 @@ const APP_SHELL = [
   "./assets/js/dryer_table_shed_locations.js",
   "./assets/js/dryer_table_config.js",
   "./assets/js/dryer_table_form.js",
+  "./assets/js/dryer_table_levels.js",
+  "./assets/js/dryer_cycle_integrity.js",
   "./assets/js/dryer_table_language.js",
   "./assets/js/records_page.js",
   "./assets/js/mawimbi_analysis.js",
@@ -167,6 +171,11 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
+  // Private metrics must never enter the offline cache. HTML is only a shell;
+  // the actual released values are fetched via authenticated Supabase RPCs.
+  if (url.origin === self.location.origin
+      && (url.pathname.endsWith("/cosme_metrics.html")
+          || url.pathname.startsWith("/api/cosme_metrics/"))) return;
   if (url.hostname.endsWith("supabase.co")) return;
   if (url.pathname.endsWith(".apk") || url.pathname.endsWith(".aab") || url.pathname.includes("/downloads/")) return;
 

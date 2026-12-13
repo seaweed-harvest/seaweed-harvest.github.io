@@ -19,19 +19,24 @@ function parseKesAmount(label) {
 }
 
 function parseActivityCounts(row) {
-  const text = row?.querySelector("td:nth-child(4)")?.textContent || "";
-  const match = text.match(/(\d+)\s*L\s*\/\s*(\d+)\s*R\s*\/\s*(\d+)\s*U/i);
-  if (match) {
-    return {
-      loadings: Number(match[1]),
-      reweighs: Number(match[2]),
-      unloadings: Number(match[3])
-    };
+  if (!row) return null;
+  const fromData = ["loadingCount", "reweighCount", "unloadingCount"].map(
+    key => row.dataset[key] === undefined ? NaN : Number(row.dataset[key])
+  );
+  if (fromData.every(value => Number.isInteger(value) && value >= 0)) {
+    return { loadings:fromData[0], reweighs:fromData[1], unloadings:fromData[2] };
   }
-  // Older archived rows can still display L / U.
-  const legacy = text.match(/(\d+)\s*L\s*\/\s*(\d+)\s*U/i);
-  if (!legacy) return null;
-  return { loadings: Number(legacy[1]), reweighs: 0, unloadings: Number(legacy[2]) };
+  // Support previously rendered rows, including 0L / 5RW / 10U.
+  const text = row.querySelector("td:nth-child(4)")?.textContent || "";
+  const count = suffix => {
+    const match = text.match(new RegExp("(\\d+)\\s*" + suffix + "\\b", "i"));
+    return match ? Number(match[1]) : null;
+  };
+  const loadings = count("L");
+  const unloadings = count("U");
+  const reweighs = count("(?:RW|R)");
+  if (loadings === null || unloadings === null) return null;
+  return {loadings, reweighs:reweighs ?? 0, unloadings};
 }
 
 function escapeHtml(value) {
@@ -190,8 +195,8 @@ function installTermsReference() {
   details.innerHTML = `
     <summary>Payment terms reference</summary>
     <ul>
-      <li><strong>KES 500</strong> per qualifying activity day once 8 bay loadings, 8 bay reweighs, or 8 bay unloadings is reached.</li>
-      <li><strong>KES 25</strong> for each additional loading, reweigh or unloading activity above the initial 8.</li>
+      <li><strong>KES 500</strong> per qualifying activity day once either 8 bay loadings or 8 bay unloadings is reached.</li>
+      <li><strong>KES 25</strong> for each additional loading or unloading activity above the initial 8.</li>
       <li><strong>KES 100</strong> phone/data allowance per activity day when the Research Assistant uses their own phone and mobile data.</li>
     </ul>
   `;
@@ -207,7 +212,10 @@ function selectedReportRows() {
         ? row.nextElementSibling
         : null;
       const cells = row.querySelectorAll("td");
-      const counts = parseActivityCounts(row) || { loadings: 0, reweighs: 0, unloadings: 0 };
+      const counts = parseActivityCounts(row);
+      if (!counts) {
+        throw new Error("Could not read the loading, reweigh and unloading counts for " + (row.dataset.activityDate || "an activity day") + ". Refresh the page before generating the review.");
+      }
       const activityPay = Number(row.querySelector("[data-payment-work-input]")?.value || 0);
       const phoneSelect = row.querySelector("[data-payment-phone-select]");
       const phoneData = Number(phoneSelect?.value || 0);
@@ -221,7 +229,7 @@ function selectedReportRows() {
         assistant: cells[2]?.textContent?.trim() || "—",
         loadings: counts.loadings,
         unloadings: counts.unloadings,
-    reweighs: counts.reweighs,
+        reweighs: counts.reweighs,
         minimum: cells[4]?.querySelector(".status-pill")?.textContent?.trim() || "—",
         activityPay: Number.isFinite(activityPay) ? Math.round(activityPay) : 0,
         phoneData: Number.isFinite(phoneData) ? Math.round(phoneData) : 0,
@@ -233,7 +241,7 @@ function selectedReportRows() {
     .filter(Boolean);
 }
 
-function reportHtml(rows) {
+function reportHtml(rows, review = null) {
   const assistant = rows[0]?.assistant || "Research Assistant";
   const dates = rows.map((row) => row.dateKey).filter(Boolean).sort();
   const range = dates.length
@@ -244,15 +252,14 @@ function reportHtml(rows) {
     phoneData: sum.phoneData + row.phoneData,
     approvedTotal: sum.approvedTotal + row.approvedTotal
   }), { activityPay: 0, phoneData: 0, approvedTotal: 0 });
-  const creditApplied = parseKesAmount(document.getElementById("dryerPaymentSelectedCredit")?.textContent) || 0;
-  const transferNow = parseKesAmount(document.getElementById("dryerPaymentSelectedTransfer")?.textContent)
-    ?? Math.max(totals.approvedTotal - creditApplied, 0);
+  const creditApplied = review ? Number(review.phone_data_credit_applied_kes || 0) : (parseKesAmount(document.getElementById("dryerPaymentSelectedCredit")?.textContent) || 0);
+  const transferNow = review ? Number(review.transfer_amount_kes) : (parseKesAmount(document.getElementById("dryerPaymentSelectedTransfer")?.textContent) ?? Math.max(totals.approvedTotal - creditApplied, 0));
 
   const rowMarkup = rows.map((row) => `
     <tr>
       <td>${escapeHtml(row.date)}</td>
       <td class="num">${row.loadings}</td>
-      <td class="num">${row.reweighs}</td>
+      <td class="num">${row.reweighs || 0}</td>
       <td class="num">${row.unloadings}</td>
       <td>${escapeHtml(row.minimum)}</td>
       <td class="money">${escapeHtml(row.activityPay.toLocaleString("en-KE"))}</td>
@@ -267,7 +274,7 @@ function reportHtml(rows) {
   <meta charset="utf-8">
   <title>Payment review - ${escapeHtml(assistant)} - ${escapeHtml(range)}</title>
   <style>
-    @page { size: A4 landscape; margin: 8mm; }
+    @page { size: A4 landscape; margin: 6mm; }
     * { box-sizing: border-box; }
     body {
       margin: 0;
@@ -285,8 +292,8 @@ function reportHtml(rows) {
     .subtitle { margin-top: 3px; color: #4d746f; font-size: 8pt; }
     .meta { text-align: right; white-space: nowrap; }
     .meta strong { display: block; font-size: 11pt; color: #163f3a; }
-    table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 8px; font-size: 7.5pt; }
-    th, td { border: 1px solid #c9dedb; padding: 3px 4px; vertical-align: top; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 6px; font-size: 7pt; }
+    th, td { border: 1px solid #c9dedb; padding: 2px 3px; vertical-align: top; }
     th { background: #e9f5f3; color: #315f59; text-align: left; font-size: 7pt; text-transform: uppercase; letter-spacing: .02em; }
     td.num, td.money { text-align: right; white-space: nowrap; }
     td.strong { font-weight: 700; }
@@ -302,8 +309,30 @@ function reportHtml(rows) {
     .footer { display: flex; justify-content: space-between; gap: 20px; margin-top: 7px; padding-top: 5px; border-top: 1px solid #d7e7e4; color: #67817d; font-size: 6.8pt; }
     @media print {
       .toolbar { display: none; }
-      body { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-      .sheet { break-inside: avoid; }
+      body {
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+        font-size: 8pt;
+        line-height: 1.1;
+      }
+      .sheet { break-inside: auto; }
+      .header { padding-bottom: 3px; gap: 12px; }
+      h1 { font-size: 15pt; line-height: 1; }
+      .subtitle { margin-top: 2px; font-size: 7.5pt; }
+      .meta strong { font-size: 10pt; }
+      table { margin-top: 4px; font-size: 7pt; }
+      th, td { padding: 1px 3px; line-height: 1.08; }
+      th { font-size: 6.6pt; line-height: 1.08; }
+      .totals {
+        margin-top: 4px;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      .totals-title { padding: 3px 5px; }
+      .total { padding: 3px 5px; }
+      .total strong { margin-top: 1px; font-size: 9pt; }
+      .transfer strong { font-size: 11pt; }
+      .footer { margin-top: 3px; padding-top: 2px; font-size: 6.3pt; }
     }
   </style>
 </head>
@@ -322,13 +351,14 @@ function reportHtml(rows) {
         <strong>${escapeHtml(assistant)}</strong>
         <div>${escapeHtml(range)}</div>
         <div>${rows.length} ${rows.length === 1 ? "activity day" : "activity days"}</div>
+         ${review ? `<div>Batch ${escapeHtml(String(review.id).slice(0,8).toUpperCase())} · ${escapeHtml(review.status === "paid" ? "Paid" : "Review generated")}</div>` : ""}
       </div>
     </div>
 
     <table>
       <colgroup>
-        <col style="width:10%"><col style="width:5%"><col style="width:5%"><col style="width:5%">
-        <col style="width:12%"><col style="width:10%"><col style="width:10%"><col style="width:12%"><col style="width:31%">
+        <col style="width:9%"><col style="width:5%"><col style="width:5%"><col style="width:5%"><col style="width:11%">
+        <col style="width:11%"><col style="width:11%"><col style="width:12%"><col style="width:31%">
       </colgroup>
       <thead>
         <tr>
@@ -358,34 +388,45 @@ function reportHtml(rows) {
     </section>
 
     <div class="footer">
-      <span>For Research Assistant review before payment. This report does not record or alter a payment.</span>
-      <span>Generated ${escapeHtml(currentKenyaTimestamp())} EAT</span>
+      <span>${review ? "Saved review; transfer is recorded only when marked paid in ledger." : "Research Assistant payment review."}</span>
+      <span>${review ? "Review generated " + escapeHtml(new Date(review.reviewed_at).toLocaleString("en-GB",{timeZone:KENYA_TIME_ZONE})) : "Generated " + escapeHtml(currentKenyaTimestamp()) + " EAT"}</span>
     </div>
   </main>
 </body>
 </html>`;
 }
 
-function openPaymentReviewReport() {
-  const rows = selectedReportRows();
-  if (!rows.length) {
-    window.alert("Select at least one approved activity day first.");
-    return;
-  }
-
-  const reportWindow = window.open("", "_blank", "width=1200,height=850");
-  if (!reportWindow) {
-    window.alert("The payment review report was blocked by the browser. Allow pop-ups for this site and try again.");
-    return;
-  }
-  reportWindow.opener = null;
-  reportWindow.document.open();
-  reportWindow.document.write(reportHtml(rows));
-  reportWindow.document.close();
-  reportWindow.focus();
-  window.setTimeout(() => reportWindow.print(), 250);
+function printSavedReview(review, existingWindow = null) {
+  const rows = (review.activity_days || []).map(row => ({...row, date:formatReportDate(row.dateKey)}));
+  const popup = existingWindow || window.open("", "_blank", "width=1200,height=850");
+  if (!popup) { window.alert("Allow pop-ups to open the review PDF."); return; }
+  popup.opener = null;
+  popup.document.open();
+  popup.document.write(reportHtml(rows,review));
+  popup.document.close();
+  popup.focus();
+  window.setTimeout(() => popup.print(),300);
 }
-
+async function openPaymentReviewReport() {
+  let rows;
+  try { rows = selectedReportRows(); }
+  catch(error) { window.alert(error?.message || String(error)); return; }
+  if (!rows.length) { window.alert("Select approved and unpaid days first."); return; }
+  const button = document.getElementById(REPORT_BUTTON_ID);
+  if (button?.disabled) return;
+  const popup = window.open("", "_blank", "width=1200,height=850");
+  if (!popup) { window.alert("Allow pop-ups to save and print the review."); return; }
+  if (button) button.disabled = true;
+  popup.document.write("<title>Saving review</title><p>Saving payment review in ledger…</p>");
+  try {
+    const review = await new Promise((resolve,reject) => {
+      document.dispatchEvent(new CustomEvent("dryer-payment-review-request",{detail:{resolve,reject}}));
+    });
+    printSavedReview(review,popup);
+  } catch(error) { popup.close(); window.alert(error?.message || String(error)); }
+  finally { if (button) button.disabled = false; }
+}
+document.addEventListener("dryer-payment-review-open",event => printSavedReview(event.detail));
 function installReportButton() {
   const panel = document.getElementById("dryerPaymentSelectionPanel");
   const actionRow = panel?.querySelector(".section-head .button-row.compact-actions");
@@ -395,7 +436,7 @@ function installReportButton() {
   button.id = REPORT_BUTTON_ID;
   button.type = "button";
   button.textContent = "Payment review PDF";
-  button.title = "Create a one-page review report for the selected activity days";
+  button.title = "Save this payment review in the ledger and open a printable PDF";
   button.addEventListener("click", openPaymentReviewReport);
   actionRow.insertBefore(button, actionRow.firstChild);
 
@@ -504,6 +545,7 @@ function buildPayDetail(row) {
       <strong>Pay detail</strong>
       <ul>
         <li>Base amount (day rate): <strong>${formatKes(500)}</strong></li>
+        <li>Bay activities: ${calculation.loadingCount}L / ${calculation.reweighCount}RW / ${calculation.unloadingCount}U</li>
         <li>Bay bonus: ${additionalBays} × KES 25 = <strong>${formatKes(bonus)}</strong></li>
         <li>Contract total: <strong>${formatKes(calculation.contractAmountKes)}</strong></li>
       </ul>
@@ -513,6 +555,7 @@ function buildPayDetail(row) {
       <strong>Pay detail</strong>
       <ul>
         <li>Base amount (day rate): <strong>KES 0</strong> — minimum not met</li>
+        <li>Bay activities: ${calculation.loadingCount} load / ${calculation.unloadingCount} unload / ${calculation.reweighCount} reweigh</li>
         <li>Bay reference: ${calculation.totalActivityCount} × KES 25 = <strong>${formatKes(calculation.referenceAmountKes)}</strong></li>
         <li>Reference total: <strong>${formatKes(calculation.referenceAmountKes)}</strong></li>
       </ul>

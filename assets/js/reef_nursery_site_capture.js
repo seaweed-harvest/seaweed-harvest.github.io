@@ -3,6 +3,7 @@ import { populateAppSidebar, setupAppNavigation } from "./app_navigation.js?v=20
 import { formatWeightPerLine } from "./reef_nursery_site_capture_math.js?v=1";
 import { mkwiroRaftDisplayLabel } from "./reef_mkwiro_raft_labels.js?v=2";
 import { createSampleStagePhotoController } from "./reef_sample_rope_stage_photos.js?v=1";
+import { connectionErrorMessage, isConnectionError, readWithDeadline } from "./connection_status.js";
 
 const PHOTO_BUCKET = "reef-seaweed-record-photos";
 const MAX_SOURCE_PHOTO_BYTES = 25 * 1024 * 1024;
@@ -31,6 +32,7 @@ const HEALTH_OBSERVATIONS = Object.freeze([
 ]);
 
 const els = {};
+let startupInFlight = false;
 const state = {
   context: null,
   sites: [],
@@ -44,6 +46,7 @@ const state = {
   sampleStageEdits: new Set(),
   sampleSavedValues: new Map(),
   stagePhotos: null,
+  historyRows: [],
   currentLocation: "",
   saving: false
 };
@@ -56,11 +59,26 @@ if (document.readyState === "loading") {
 
 async function init() {
   const form = document.getElementById("reefSeaweedForm");
-  if (!form || form.dataset.siteCaptureProduction === "true") return;
+  if (!form || form.dataset.siteCaptureProduction === "true" || startupInFlight) return;
+  startupInFlight = true;
+  const accessStatus = document.getElementById("reefAccessStatus");
+  const startupStatus = document.getElementById("reefSiteCaptureStatus");
+  const retry = document.getElementById("reefRetryConnection");
+  if (accessStatus) accessStatus.textContent = "Opening form…";
+  if (startupStatus) {
+    startupStatus.textContent = "Connecting to the online service…";
+    startupStatus.dataset.status = "";
+  }
+  if (retry) {
+    retry.hidden = true;
+    retry.disabled = true;
+    retry.onclick = () => init();
+  }
 
   try {
-    const context = await rpc("ag_reef_site_capture_workspace_context");
+    const context = await readWithDeadline((signal) => rpc("ag_reef_site_capture_workspace_context", {}, signal));
     if (!context?.allowed) {
+      if (accessStatus) accessStatus.textContent = "Access unavailable";
       const gate = document.getElementById("reefAccessGate");
       if (gate) {
         gate.hidden = false;
@@ -72,20 +90,29 @@ async function init() {
     }
     state.context = context;
     state.sites = Array.isArray(context.sites) ? context.sites : [];
+    state.canEditSiteGps = context.can_edit_site_gps === true;
     await configureStandaloneShell();
     renderForm(form);
     cacheElements();
+    els.reefStartSiteTrial.hidden = state.context?.access_mode !== "authenticated";
     bindEvents();
     initializeNewCapture({ preservePeople: true, useStoredPeople: true });
 
     document.body.removeAttribute("data-auth-pending");
   } catch (error) {
     document.body.removeAttribute("data-auth-pending");
+    if (accessStatus) accessStatus.textContent = isConnectionError(error) ? "Connection unavailable" : "Form could not open";
     const status = document.getElementById("reefSiteCaptureStatus") || document.getElementById("reefSeaweedStatus");
     if (status) {
-      status.textContent = error.message || "Seaweed Data Collection could not be opened.";
+      status.textContent = connectionErrorMessage(error, "Seaweed Data Collection could not be opened.");
       status.dataset.status = "error";
     }
+    if (retry && form.dataset.siteCaptureProduction !== "true") {
+      retry.hidden = false;
+      retry.disabled = false;
+    }
+  } finally {
+    startupInFlight = false;
   }
 }
 
@@ -95,8 +122,8 @@ async function configureStandaloneShell() {
   const status = document.getElementById("reefAccessStatus");
   const signIn = document.getElementById("reefSignInAction");
   const authenticated = state.context?.access_mode === "authenticated";
-  const session = authenticated ? await currentSession() : null;
-  const profile = session?.user ? await currentProfile() : null;
+  const session = authenticated ? await readWithDeadline(() => currentSession()) : null;
+  const profile = session?.user ? await readWithDeadline(() => currentProfile(true)) : null;
   populateAppSidebar(sidebar, {
     profile,
     dashboardHref: authenticated ? "./home.html" : "./login.html?return=reef_nursery_seaweed_data.html",
@@ -154,6 +181,25 @@ function renderForm(form) {
             <h3 id="reefSiteCaptureSiteHeading">Site</h3>
           </div>
         </div>
+
+        <details id="reefSiteGps" class="reef-site-gps" hidden>
+          <summary id="reefSiteGpsSummary">GPS · Not recorded</summary>
+          <div class="reef-site-gps-content">
+            <a id="reefSiteGpsMap" href="#" target="_blank" rel="noopener noreferrer" hidden>Open in Google Maps</a>
+            <div id="reefSiteGpsEditor" hidden>
+              <div class="reef-two-column-grid">
+                <label>Latitude
+                  <input id="reefSiteGpsLat" type="number" inputmode="decimal" step="any" min="-90" max="90" placeholder="-4.0000000">
+                </label>
+                <label>Longitude
+                  <input id="reefSiteGpsLon" type="number" inputmode="decimal" step="any" min="-180" max="180" placeholder="39.0000000">
+                </label>
+              </div>
+              <button id="reefSiteGpsSave" type="button" class="secondary-action">Save GPS</button>
+              <span id="reefSiteGpsStatus" class="reef-site-gps-status" aria-live="polite"></span>
+            </div>
+          </div>
+        </details>
 
         <nav id="reefSiteModeTabs" class="reef-site-mode-tabs standard-tabs" role="tablist" aria-label="Selected site data view">
           <button id="reefSampleRopeTab" class="standard-tab" type="button" role="tab" aria-selected="true">Sample Rope Register</button>
@@ -240,6 +286,7 @@ function renderForm(form) {
             </div>
             <div class="reef-sample-rope-save-wrap">
               <button id="reefSampleRopeSave" type="button">Save</button>
+              <button id="reefStartSiteTrial" class="secondary-action" type="button" hidden>Start New Trial — Whole Site</button>
               <span id="reefSampleRopeStatus" class="reef-help" aria-live="polite"></span>
             </div>
           </div>
@@ -260,7 +307,7 @@ function renderForm(form) {
                       <input id="reefSampleVisitOtherTeam" type="text" maxlength="160">
                     </label>
                   </div>
-                  <small class="reef-help">R+S = Rope + Seaweed weight. Each weight column has its own date; unchanged weeks keep their previous details.</small>
+                  <small class="reef-help">R+S = Rope + Seaweed weight. Seed count = attached seeded positions on the rope; leave blank if not counted. Each stage has its own date; unchanged weeks keep their previous details.</small>
                 </th></tr>
                 <tr>
                   <th>Sample Rope</th>
@@ -281,6 +328,37 @@ function renderForm(form) {
               </tr></tfoot>
             </table>
           </div>
+          <details id="reefSampleHistoryPanel" class="reef-sample-history" hidden>
+            <summary>Previous trials — review or correct saved measurements</summary>
+            <p class="reef-help">Previous cycles are retained separately. Editing a past measurement will not change the current trial.</p>
+            <label>Previous sample rope cycle
+              <select id="reefSampleHistoryCycle" aria-label="Choose a previous sample rope cycle">
+                <option value="">Choose a previous trial</option>
+              </select>
+            </label>
+            <div id="reefSampleHistoryFields" class="reef-sample-history-fields" hidden>
+              <label>Species
+                <select data-history-field="species"><option value="">Select</option><option value="spinosum">Spinosum</option><option value="cottonii">Cottonii</option></select>
+              </label>
+              <label>Initial date <input data-history-field="date_seeded" type="date"></label>
+              <label>Rope weight (kg) <input data-history-field="rope_weight_kg" type="number" min="0" max="100000" step="0.001"></label>
+              <label>Initial weight (kg) <input data-history-field="initial_weight_kg" type="number" min="0" max="100000" step="0.001"></label>
+              <label>Week 2 date <input data-history-field="week_2_date" type="date"></label>
+              <label>Week 2 weight (kg) <input data-history-field="week_2_kg" type="number" min="0" max="100000" step="0.001"></label>
+              <label>Week 4 date <input data-history-field="week_4_date" type="date"></label>
+              <label>Week 4 weight (kg) <input data-history-field="week_4_kg" type="number" min="0" max="100000" step="0.001"></label>
+              <label>Week 6 date <input data-history-field="week_6_date" type="date"></label>
+              <label>Week 6 weight (kg) <input data-history-field="week_6_kg" type="number" min="0" max="100000" step="0.001"></label>
+              <p id="reefSampleHistorySeedCounts" class="reef-sample-history-seeds reef-help"></p>
+              <label class="reef-sample-history-note">Correction note (optional)
+                <input id="reefSampleHistoryReason" type="text" maxlength="240" placeholder="Why was this corrected?">
+              </label>
+              <div class="reef-sample-history-actions">
+                <button id="reefSaveHistoryCorrection" class="secondary-action" type="button">Save correction to previous trial</button>
+              </div>
+            </div>
+            <p id="reefSampleHistoryStatus" class="reef-help" role="status" aria-live="polite"></p>
+          </details>
         </section>
 
         <div id="reefSiteCaptureDetails" hidden>
@@ -390,12 +468,15 @@ function cacheElements() {
     "reefSeaweedForm", "reefSiteCaptureRecordNumber", "reefSiteCaptureDate", "reefSiteCaptureTime",
     "reefSiteCaptureRecorder", "reefSiteCaptureTeam", "reefSiteCaptureOtherTeamField", "reefSiteCaptureOtherTeam",
     "reefSiteCaptureLocation", "reefSiteCaptureSite", "reefSiteCaptureWorkspace", "reefSiteCaptureSiteHeading",
+    "reefSiteGps", "reefSiteGpsSummary", "reefSiteGpsMap", "reefSiteGpsEditor", "reefSiteGpsLat", "reefSiteGpsLon", "reefSiteGpsSave", "reefSiteGpsStatus",
     "reefSiteCaptureTab", "reefSampleRopeTab", "reefSiteCapturePanel", "reefSampleRopePanel",
     "reefSiteCaptureDetails", "reefSiteCaptureActions",
     "reefSampleVisitRecorder", "reefSampleVisitTeam", "reefSampleVisitOtherTeamField", "reefSampleVisitOtherTeam",
     "reefSiteCaptureSpecies", "reefSiteCaptureLines", "reefSiteCaptureSeedWeight", "reefSiteCaptureSeedUnit",
     "reefSiteCaptureSeedPerLine", "reefSiteCaptureHarvestWeight", "reefSiteCaptureHarvestUnit", "reefSiteCaptureHarvestPerLine",
-    "reefSampleRopeSave", "reefSampleRopeStatus", "reefSampleRopeSiteLabel",
+    "reefSampleRopeSave", "reefSampleRopeStatus", "reefSampleRopeSiteLabel", "reefStartSiteTrial",
+    "reefSampleHistoryPanel", "reefSampleHistoryCycle", "reefSampleHistoryFields", "reefSampleHistorySeedCounts", "reefSampleHistoryReason",
+    "reefSampleHistoryStatus", "reefSaveHistoryCorrection",
     "reefSiteCaptureHealthEnvironment", "reefEnvironmentWaterTemperature", "reefEnvironmentWaterClarity",
     "reefEnvironmentTide", "reefEnvironmentWeather", "reefEnvironmentCurrentStrength", "reefSiteCaptureGeneralNotes",
     "reefSiteCaptureTakePhoto", "reefSiteCaptureChoosePhoto", "reefSiteCaptureCameraInput", "reefSiteCaptureGalleryInput",
@@ -410,6 +491,7 @@ function bindEvents() {
   els.reefSampleVisitTeam.addEventListener("change", syncVisitOtherTeam);
   els.reefSiteCaptureLocation.addEventListener("change", () => void handleLocationChange());
   els.reefSiteCaptureSite.addEventListener("change", () => void handleSiteChange());
+  els.reefSiteGpsSave.addEventListener("click", () => void saveSiteGps());
   els.reefSiteCaptureTab.addEventListener("click", () => setSiteMode("capture"));
   els.reefSampleRopeTab.addEventListener("click", () => setSiteMode("sample"));
 
@@ -428,6 +510,9 @@ function bindEvents() {
   els.reefSampleRopePanel.addEventListener("change", markSampleRegisterDirty);
   els.reefSampleRopePanel.addEventListener("click", handleSampleRopeClick);
   els.reefSampleRopeSave.addEventListener("click", () => void saveSampleRopeRegister());
+  els.reefStartSiteTrial.addEventListener("click", () => void startNewSiteTrial());
+  els.reefSampleHistoryCycle.addEventListener("change", showSelectedHistoryCycle);
+  els.reefSaveHistoryCorrection.addEventListener("click", () => void saveHistoricalCorrection());
   state.stagePhotos = createSampleStagePhotoController({
     authClient, root:els.reefSampleRopePanel, preparePhoto,
     onChange:(count,error) => setSampleStatus(error || (count ? `${count} photo(s) queued. Save to upload.` : "Saved data loaded."), error ? "error" : "")
@@ -486,6 +571,7 @@ async function handleSiteChange() {
   setSiteMode("sample");
   els.reefSiteCaptureWorkspace.hidden = false;
   els.reefSiteCaptureSiteHeading.textContent = siteLabel(selected);
+  showSiteGps(selected);
   els.reefSampleRopeSiteLabel.textContent = `Selected site: ${siteLabel(selected)}`;
   clearSiteCaptureMeasurements();
   clearHealthEnvironment();
@@ -494,6 +580,66 @@ async function handleSiteChange() {
     await loadSampleRopeRegister(requestedSite);
   } catch (error) {
     setStatus(error.message || "Sample Rope Register could not be loaded for this site.", "error");
+  }
+}
+
+function coordinatesForSite(site) {
+  if (site?.gps_latitude == null || site?.gps_longitude == null) return null;
+  const latitude = Number(site.gps_latitude);
+  const longitude = Number(site.gps_longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+      Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+  return { latitude, longitude };
+}
+
+function showSiteGps(site) {
+  const gps = coordinatesForSite(site);
+  els.reefSiteGps.hidden = false;
+  els.reefSiteGpsSummary.textContent = gps
+    ? `GPS · ${gps.latitude.toFixed(7)}, ${gps.longitude.toFixed(7)}`
+    : "GPS · Not recorded";
+  els.reefSiteGpsLat.value = gps ? String(gps.latitude) : "";
+  els.reefSiteGpsLon.value = gps ? String(gps.longitude) : "";
+  els.reefSiteGpsEditor.hidden = !state.canEditSiteGps;
+  els.reefSiteGpsMap.hidden = !gps;
+  if (gps) {
+    els.reefSiteGpsMap.href = `https://www.google.com/maps?q=${encodeURIComponent(`${gps.latitude},${gps.longitude}`)}`;
+  } else {
+    els.reefSiteGpsMap.removeAttribute("href");
+  }
+  els.reefSiteGps.open = !gps && state.canEditSiteGps;
+  els.reefSiteGpsStatus.textContent = "";
+}
+
+async function saveSiteGps() {
+  if (!state.canEditSiteGps) return;
+  const siteCode = els.reefSiteCaptureSite.value;
+  const site = siteByCode(siteCode);
+  if (!site) return;
+  const latText = els.reefSiteGpsLat.value.trim();
+  const lonText = els.reefSiteGpsLon.value.trim();
+  const latitude = Number(latText);
+  const longitude = Number(lonText);
+  if (!latText || !lonText || !Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+      Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+    els.reefSiteGpsStatus.textContent = "Enter valid latitude and longitude.";
+    return;
+  }
+  els.reefSiteGpsSave.disabled = true;
+  els.reefSiteGpsStatus.textContent = "Saving…";
+  try {
+    const saved = await rpc("ag_reef_site_gps_save", {
+      p_site_code: siteCode, p_latitude: latitude, p_longitude: longitude
+    });
+    Object.assign(site, saved);
+    if (els.reefSiteCaptureSite.value === siteCode) {
+      showSiteGps(site);
+      els.reefSiteGpsStatus.textContent = "GPS saved.";
+    }
+  } catch (error) {
+    els.reefSiteGpsStatus.textContent = error.message || "GPS could not be saved.";
+  } finally {
+    els.reefSiteGpsSave.disabled = false;
   }
 }
 
@@ -520,6 +666,7 @@ function populateSites(location) {
 function clearSelectedSiteWorkspace() {
   els.reefSiteCaptureWorkspace.hidden = true;
   els.reefSiteCaptureSiteHeading.textContent = "Site";
+  els.reefSiteGps.hidden = true;
   els.reefSampleRopeSiteLabel.textContent = "";
   applySampleRegister({ rows: [] });
   state.sampleRegisterSiteCode = null;
@@ -543,16 +690,21 @@ async function loadSampleRopeRegister(siteCode) {
   setSampleControlsDisabled(true);
   setSampleStatus("Loading…");
   try {
-    const register = await rpc("ag_reef_sample_rope_register", { p_site_code: siteCode });
+    const [register, counts] = await Promise.all([
+      rpc("ag_reef_sample_rope_register", { p_site_code: siteCode }),
+      rpc("ag_reef_sample_rope_seed_counts", { p_site_code: siteCode })
+    ]);
     if (els.reefSiteCaptureSite.value !== siteCode) return;
-    applySampleRegister(register);
+    applySampleRegister(mergeSampleSeedCounts(register, counts));
     state.sampleRegisterSiteCode = siteCode;
     state.sampleRegisterDirty = false;
     setSampleStatus("Saved data loaded.");
+    await loadCycleHistory(siteCode);
   } catch (error) {
     state.sampleRegisterSiteCode = null;
     state.sampleRegisterDirty = false;
     applySampleRegister({ rows: [] });
+    clearCycleHistory();
     setSampleStatus(error.message || "Sample Rope Register could not be loaded.", "error");
     throw error;
   } finally {
@@ -567,6 +719,13 @@ async function saveSampleRopeRegister({ siteCode = null, silent = false } = {}) 
   if (state.sampleRegisterLoading) throw new Error("Wait for the Sample Rope Register to finish loading.");
 
   const rows = collectSampleRopeRows();
+  let seedChanges;
+  try {
+    seedChanges = collectSampleSeedChanges();
+  } catch (error) {
+    setSampleStatus(error.message || "Enter valid seed counts.", "error");
+    throw error;
+  }
   const visit = validatedSampleVisit(rows);
   if (!visit) throw new Error("Complete the Sample Rope recording date, recorder and monitoring team.");
   const uploadDates = Object.fromEntries(SAMPLE_STAGES.map(stage => [stage, visit.stage_dates[stage]?.date]));
@@ -578,8 +737,18 @@ async function saveSampleRopeRegister({ siteCode = null, silent = false } = {}) 
       p_rows: rows,
       p_visit: visit
     });
+    if (seedChanges.length) {
+      const cycles = new Map((register.rows || []).map(row => [Number(row.rope_number), row.cycle_id]));
+      const seedRows = seedChanges.map(({ rope_number, changes }) => {
+        const cycle_id = cycles.get(rope_number);
+        if (!cycle_id) throw new Error(`Enter and save the initial rope details for Rope ${rope_number} before its seed count.`);
+        return { cycle_id, ...changes };
+      });
+      await rpc("ag_reef_sample_rope_seed_counts_save", { p_site_code: targetSite, p_rows: seedRows });
+    }
+    const counts = await rpc("ag_reef_sample_rope_seed_counts", { p_site_code: targetSite });
     if (els.reefSiteCaptureSite.value === targetSite) {
-      applySampleRegister(register);
+      applySampleRegister(mergeSampleSeedCounts(register, counts));
       state.sampleRegisterSiteCode = targetSite;
       state.sampleRegisterDirty = false;
       if (state.stagePhotos?.count()) {
@@ -590,7 +759,7 @@ async function saveSampleRopeRegister({ siteCode = null, silent = false } = {}) 
     }
     return register;
   } catch (error) {
-    setSampleStatus(`Save incomplete: ${error.message || "Please retry."} Any remaining photos are still queued.`, "error");
+    setSampleStatus(`Save incomplete: ${error.message || "Please retry."} Weights may already be saved; seed counts and queued photos should be checked before retrying.`, "error");
     throw error;
   } finally {
     els.reefSampleRopeSave.disabled = false;
@@ -614,19 +783,149 @@ async function handleSampleRopeClick(event) {
   try {
     if (state.sampleRegisterDirty) {
       await saveSampleRopeRegister({ siteCode, silent: true });
+    } else if (state.stagePhotos?.count()) {
+      await saveSampleRopeRegister({ siteCode, silent: true });
     }
     const result = await rpc("ag_reef_sample_rope_start_new", {
       p_site_code: siteCode,
       p_rope_number: ropeNumber
     });
-    applySampleRegister(result.register || { rows: [] });
+    const counts = await rpc("ag_reef_sample_rope_seed_counts", { p_site_code: siteCode });
+    applySampleRegister(mergeSampleSeedCounts(result.register || { rows: [] }, counts));
     state.sampleRegisterSiteCode = siteCode;
     state.sampleRegisterDirty = false;
     setSampleStatus(`Rope ${ropeNumber} started as Cycle ${result.new_cycle_number}. Previous cycle retained.`, "success");
+    await loadCycleHistory(siteCode);
   } catch (error) {
     setSampleStatus(error.message || `Rope ${ropeNumber} could not be started.`, "error");
   } finally {
     setSampleControlsDisabled(false);
+  }
+}
+
+
+function clearCycleHistory(message = "") {
+  state.historyRows = [];
+  if (!els.reefSampleHistoryPanel) return;
+  els.reefSampleHistoryPanel.hidden = true;
+  els.reefSampleHistoryCycle.replaceChildren(new Option("Choose a previous trial", ""));
+  els.reefSampleHistoryFields.hidden = true;
+  els.reefSampleHistoryStatus.textContent = message;
+}
+
+async function loadCycleHistory(siteCode, keepCycleId = "") {
+  if (state.context?.access_mode !== "authenticated" || !siteCode) {
+    clearCycleHistory();
+    return;
+  }
+  try {
+    const [response, counts] = await Promise.all([
+      rpc("ag_reef_sample_rope_cycle_history", { p_site_code: siteCode }),
+      rpc("ag_reef_sample_rope_seed_counts", { p_site_code: siteCode })
+    ]);
+    if (els.reefSiteCaptureSite.value !== siteCode) return;
+    state.historyRows = mergeSampleSeedCounts(response, counts).rows
+      .filter(row => row.status === "closed");
+    const select = els.reefSampleHistoryCycle;
+    select.replaceChildren(new Option("Choose a previous trial", ""));
+    for (const row of state.historyRows) {
+      const seeded = row.date_seeded ? " — seeded " + row.date_seeded : "";
+      select.add(new Option("Rope " + row.rope_number + " · Cycle " + row.cycle_number + seeded, row.cycle_id));
+    }
+    els.reefSampleHistoryPanel.hidden = false;
+    els.reefSampleHistoryStatus.textContent = state.historyRows.length
+      ? state.historyRows.length + " previous rope cycle(s) available for review."
+      : "No previous cycles yet. Use Start New after the current trial.";
+    select.value = state.historyRows.some(row => row.cycle_id === keepCycleId) ? keepCycleId : "";
+    showSelectedHistoryCycle();
+  } catch (error) {
+    clearCycleHistory("Previous trials could not load: " + (error.message || "Please retry."));
+    // Current trial remains usable even if the optional history lookup is unavailable.
+  }
+}
+
+function showSelectedHistoryCycle() {
+  const row = state.historyRows.find(item => item.cycle_id === els.reefSampleHistoryCycle.value);
+  els.reefSampleHistoryFields.hidden = !row;
+  if (!row) return;
+  els.reefSampleHistoryFields.querySelectorAll("[data-history-field]").forEach(input => {
+    input.value = row[input.dataset.historyField] ?? "";
+  });
+  const namedStages = { initial_count:"Initial", week_2_count:"Wk2", week_4_count:"Wk4", week_6_count:"Wk6" };
+  const counts = SAMPLE_SEED_FIELDS.filter(field => row[field] != null)
+    .map(field => `${namedStages[field]}: ${row[field]}`);
+  els.reefSampleHistorySeedCounts.textContent = counts.length
+    ? `Saved seed counts — ${counts.join(" · ")}` : "Seed counts were not recorded for this cycle.";
+  els.reefSampleHistoryReason.value = "";
+  els.reefSampleHistoryStatus.textContent = "Review Rope " + row.rope_number
+    + ", Cycle " + row.cycle_number + ". Edits here affect only this previous cycle.";
+}
+
+async function saveHistoricalCorrection() {
+  const row = state.historyRows.find(item => item.cycle_id === els.reefSampleHistoryCycle.value);
+  if (!row || !els.reefSiteCaptureSite.value) return;
+  const changes = {};
+  for (const input of els.reefSampleHistoryFields.querySelectorAll("[data-history-field]")) {
+    const field = input.dataset.historyField;
+    if (String(input.value ?? "") !== String(row[field] ?? "")) {
+      changes[field] = input.value || null;
+    }
+  }
+  if (!Object.keys(changes).length) {
+    els.reefSampleHistoryStatus.textContent = "No corrections to save.";
+    return;
+  }
+  if (!window.confirm("Save " + Object.keys(changes).length
+      + " corrected field(s) to Rope " + row.rope_number
+      + ", Cycle " + row.cycle_number + "? The current trial will not change.")) return;
+  const button = els.reefSaveHistoryCorrection;
+  button.disabled = true;
+  els.reefSampleHistoryStatus.textContent = "Saving previous trial correction…";
+  try {
+    await rpc("ag_reef_sample_rope_correct_closed_cycle", {
+      p_cycle_id: row.cycle_id,
+      p_expected_updated_at: row.updated_at,
+      p_changes: changes,
+      p_reason: els.reefSampleHistoryReason.value || null
+    });
+    await loadCycleHistory(els.reefSiteCaptureSite.value, row.cycle_id);
+    els.reefSampleHistoryStatus.textContent = "Previous trial corrected. Changes recorded in audit history.";
+  } catch (error) {
+    els.reefSampleHistoryStatus.textContent = "Correction not saved: " + (error.message || "Please retry.");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function startNewSiteTrial() {
+  const siteCode = els.reefSiteCaptureSite.value;
+  if (!siteCode || state.context?.access_mode !== "authenticated") return;
+  const active = [...state.sampleSavedRows.values()].filter(row => row.initial_weight_kg != null);
+  const missing = active.filter(row => row.week_6_kg == null).length;
+  const warning = missing ? "\n\nImportant: " + missing
+    + " rope(s) still have no Week 6 weight. Save those values first if they are available." : "";
+  if (!window.confirm("Start a new trial for ALL sample ropes at " + siteCode
+      + "? Existing measurements will be preserved as previous cycles and fresh rows created."
+      + warning)) return;
+  els.reefStartSiteTrial.disabled = true;
+  try {
+    if (state.sampleRegisterDirty) {
+      await saveSampleRopeRegister({ siteCode, silent: true });
+    } else if (state.stagePhotos?.count()) {
+      await saveSampleRopeRegister({ siteCode, silent: true });
+    }
+    const result = await rpc("ag_reef_sample_rope_start_new_site", { p_site_code: siteCode });
+    const counts = await rpc("ag_reef_sample_rope_seed_counts", { p_site_code: siteCode });
+    applySampleRegister(mergeSampleSeedCounts(result.register || { rows: [] }, counts));
+    state.sampleRegisterSiteCode = siteCode;
+    state.sampleRegisterDirty = false;
+    await loadCycleHistory(siteCode);
+    setSampleStatus("New trial ready: " + result.new_rope_cycles
+      + " rope cycle(s) started. All previous measurements are retained.", "success");
+  } catch (error) {
+    setSampleStatus("New trial not started: " + (error.message || "Please retry."), "error");
+  } finally {
+    els.reefStartSiteTrial.disabled = false;
   }
 }
 
@@ -665,18 +964,46 @@ function collectSampleRopeRows() {
   });
 }
 
+const SAMPLE_SEED_FIELDS = Object.freeze(["initial_count", "week_2_count", "week_4_count", "week_6_count"]);
+
+function collectSampleSeedChanges() {
+  return [...els.reefSampleRopePanel.querySelectorAll("[data-sample-rope-row]")].flatMap(row => {
+    const rope_number = Number(row.dataset.ropeNumber);
+    const previous = state.sampleSavedRows.get(rope_number) || {};
+    const changes = {};
+    for (const field of SAMPLE_SEED_FIELDS) {
+      const raw = row.querySelector(`[data-rope-field="${field}"]`)?.value ?? "";
+      if (raw !== "" && (!/^\d+$/.test(raw) || Number(raw) > 10000)) {
+        throw new Error(`Rope ${rope_number}: seed counts must be whole numbers between 0 and 10000.`);
+      }
+      if (raw !== String(previous[field] ?? "")) changes[field] = raw === "" ? null : Number(raw);
+    }
+    return Object.keys(changes).length ? [{ rope_number, changes }] : [];
+  });
+}
+
+function mergeSampleSeedCounts(register, response) {
+  const byCycle = new Map((response?.rows || []).map(row => [row.cycle_id, row]));
+  return {
+    ...register,
+    rows: (register?.rows || []).map(row => ({ ...row, ...(byCycle.get(row.cycle_id) || {}) }))
+  };
+}
+
 function applySampleRegister(register) {
   state.sampleSavedRows = new Map((Array.isArray(register?.rows) ? register.rows : []).map((row) => [Number(row.rope_number), row]));
   state.sampleStageEdits.clear();
   els.reefSampleRopePanel.querySelectorAll("[data-sample-rope-row]").forEach((row) => {
     const ropeNumber = Number(row.dataset.ropeNumber);
     const data = state.sampleSavedRows.get(ropeNumber) || {};
-    for (const field of ["species", "rope_weight_kg", "initial_weight_kg", "week_2_kg", "week_4_kg", "week_6_kg"]) {
+    for (const field of ["species", "rope_weight_kg", "initial_weight_kg", "week_2_kg", "week_4_kg", "week_6_kg", ...SAMPLE_SEED_FIELDS]) {
       const control = row.querySelector(`[data-rope-field="${field}"]`);
       if (control) control.value = data[field] ?? "";
     }
     row.dataset.cycleNumber = data.cycle_number ?? "";
     row.dataset.historyCount = data.history_count ?? 0;
+    const label = row.querySelector("[data-rope-cycle-label]");
+    if (label) label.textContent = data.cycle_number ? "Cycle " + data.cycle_number : "New rope";
   });
   for (const stage of SAMPLE_STAGES) {
     const measured = [...state.sampleSavedRows.values()].filter(row => row[sampleStageField(stage)] != null);
@@ -726,6 +1053,7 @@ function markSampleRegisterDirty(event) {
 
 function setSampleControlsDisabled(disabled) {
   els.reefSampleRopeSave.disabled = disabled;
+  els.reefStartSiteTrial.disabled = disabled;
   els.reefSampleRopePanel.querySelectorAll("input, select, button").forEach((control) => {
     if (control === els.reefSampleRopeSave) return;
     control.disabled = disabled;
@@ -1167,7 +1495,7 @@ function syncVisitOtherTeam() {
 function sampleStageHeaderMarkup(stage, label) {
   return `<th class="reef-stage-date-header" data-stage-header="${stage}">
     ${label}
-    <small class="reef-rope-rs-label" title="Rope + Seaweed">R+S</small>
+    <small class="reef-rope-rs-label" title="Rope + Seaweed weight and attached seed count">Weight (kg) &nbsp;·&nbsp; Seed count</small>
     <label>Date <input data-stage-date="${stage}" type="date" aria-label="${label} date"></label>
     
     <small class="reef-stage-mixed" data-stage-mixed="${stage}" hidden></small>
@@ -1187,15 +1515,19 @@ function stagePhotoFooterMarkup(stage) {
 
 function sampleRopeRowMarkup(ropeNumber) {
   const label = `Rope ${ropeNumber}`;
+  const stageCell = (weightField, countField, stageName) => `<td><div class="reef-sample-stage-entry">
+    <input data-rope-field="${weightField}" type="number" min="0" step="0.001" inputmode="decimal" aria-label="${label} ${stageName} weight kg">
+    <input data-rope-field="${countField}" type="number" min="0" max="10000" step="1" inputmode="numeric" aria-label="${label} ${stageName} seed count" title="${stageName} seed count (optional)">
+  </div></td>`;
   return `
     <tr data-sample-rope-row data-rope-number="${ropeNumber}">
-      <th scope="row">${label}</th>
+      <th scope="row">${label}<small data-rope-cycle-label class="reef-rope-cycle-label"></small></th>
       <td><select data-rope-field="species" aria-label="${label} species"><option value="">Select</option><option value="spinosum">Spinosum</option><option value="cottonii">Cottonii</option></select></td>
       <td><input data-rope-field="rope_weight_kg" type="number" min="0" step="0.001" inputmode="decimal" aria-label="${label} rope weight kg"></td>
-      <td><input data-rope-field="initial_weight_kg" type="number" min="0" step="0.001" inputmode="decimal" aria-label="${label} initial seeded weight kg"></td>
-      <td><input data-rope-field="week_2_kg" type="number" min="0" step="0.001" inputmode="decimal" aria-label="${label} week 2 weight kg"></td>
-      <td><input data-rope-field="week_4_kg" type="number" min="0" step="0.001" inputmode="decimal" aria-label="${label} week 4 weight kg"></td>
-      <td><input data-rope-field="week_6_kg" type="number" min="0" step="0.001" inputmode="decimal" aria-label="${label} week 6 weight kg"></td>
+      ${stageCell("initial_weight_kg", "initial_count", "initial")}
+      ${stageCell("week_2_kg", "week_2_count", "week 2")}
+      ${stageCell("week_4_kg", "week_4_count", "week 4")}
+      ${stageCell("week_6_kg", "week_6_count", "week 6")}
       <td><button class="secondary-action sample-rope-start-new" type="button" data-start-new-rope="${ropeNumber}">Start New</button></td>
     </tr>`;
 }
@@ -1246,13 +1578,27 @@ function productionStyles() {
     }
     .reef-sample-rope-toolbar { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin: 0 0 0.65rem; }
     .reef-sample-rope-toolbar h4 { margin: 0 0 0.15rem; color: #355f5b; }
-    .reef-sample-rope-save-wrap { display: flex; align-items: center; gap: 0.65rem; }
+    .reef-sample-rope-save-wrap { display: flex; align-items: center; gap: 0.65rem; flex-wrap:wrap; }
+    .reef-rope-cycle-label { display:block; font-size:0.7rem; color:#64817b; font-weight:400; margin-top:3px; }
+    .reef-sample-history { margin:1rem 0; padding:0.8rem; border:1px solid #cfe1de; border-radius:8px; background:#fbfefd; }
+    .reef-sample-history summary { cursor:pointer; color:#245f58; font-weight:700; }
+    .reef-sample-history select { margin-top:0.3rem; max-width:100%; }
+    .reef-sample-history-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:0.7rem; margin-top:0.8rem; }
+    .reef-sample-history-fields label { font-size:0.78rem; font-weight:600; }
+    .reef-sample-history-fields input, .reef-sample-history-fields select { display:block; width:100%; box-sizing:border-box; margin-top:0.25rem; }
+    .reef-sample-history-note { grid-column:1/-1; }
+    .reef-sample-history-actions { grid-column:1/-1; }
+    .reef-sample-history-seeds { grid-column:1/-1; margin:0; }
     .reef-sample-rope-table-wrap { overflow-x: auto; }
     .reef-sample-rope-table { width: 100%; min-width: 980px; border-collapse: collapse; background: #fff; font-size: 0.84rem; }
     .reef-sample-rope-table th, .reef-sample-rope-table td { border: 1px solid #d9e6e4; padding: 0.38rem 0.42rem; vertical-align: middle; }
     .reef-sample-rope-table thead th { background: #f1f7f6; color: #365f5b; text-align: center; font-weight: 700; }
     .reef-sample-rope-table tbody th { white-space: nowrap; text-align: left; font-weight: 600; color: #355f5b; }
     .reef-sample-rope-table input, .reef-sample-rope-table select { width: 100%; min-width: 92px; box-sizing: border-box; padding: 0.4rem 0.45rem !important; min-height: 32px; font-size: 0.82rem; }
+    .reef-sample-stage-entry { display:flex; align-items:center; gap:5px; min-width:0; }
+    .reef-sample-rope-table .reef-sample-stage-entry input { min-width:0; width:0; }
+    .reef-sample-rope-table .reef-sample-stage-entry input:first-child { flex:1 1 0; min-width:68px; }
+    .reef-sample-rope-table .reef-sample-stage-entry input:last-child { flex:0 0 59px; text-align:center; padding-left:2px !important; padding-right:2px !important; background-color:#f5faf7; }
     .reef-sample-rope-table input[type="date"] { min-width: 132px; }
     .sample-rope-start-new { white-space: nowrap; }
     .reef-health-environment { margin: 1rem 0; border: 1px solid #cfe1de; border-radius: 9px; background: #fbfefd; overflow: hidden; }
@@ -1279,6 +1625,13 @@ function productionStyles() {
     .reef-observation-rows { border-top: 1px solid #dce9e7; }
     .reef-observation-row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(150px, 260px); align-items: center; gap: 0.8rem; min-height: 42px; padding: 0.3rem 0.1rem; border-bottom: 1px solid #e2ecea; }
     .reef-observation-row input, .reef-observation-row select { width: 100%; min-height: 34px; }
+    .reef-site-gps { margin: 0.45rem 0 1rem; border: 1px solid #dce9e7; border-radius: 9px; background: #fbfefd; }
+    .reef-site-gps summary { cursor: pointer; padding: 0.7rem 0.9rem; font-size: 0.9rem; font-weight: 600; color: #285f5a; }
+    .reef-site-gps-content { padding: 0 0.9rem 0.85rem; font-size: 0.9rem; }
+    .reef-site-gps-content a { display: inline-block; margin-bottom: 0.6rem; color: #237a76; }
+    .reef-site-gps-content a[hidden], #reefSiteGpsEditor[hidden] { display: none; }
+    .reef-site-gps-content input { width: 100%; box-sizing: border-box; margin-top: 0.25rem; }
+    .reef-site-gps-status { margin-left: 0.65rem; font-size: 0.85rem; }
     .reef-seaweed-general-notes { display: block; margin: 0.9rem 0 1rem; }
     .reef-seaweed-general-notes textarea { width: 100%; box-sizing: border-box; margin-top: 0.35rem; }
     @media (max-width: 760px) {
@@ -1303,8 +1656,9 @@ function openSeaweedWorkspace() {
   document.getElementById("reefSeaweedTab")?.click();
 }
 
-async function rpc(name, args = {}) {
-  const { data, error } = await authClient.rpc(name, args);
+async function rpc(name, args = {}, signal = null) {
+  const request = authClient.rpc(name, args);
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw error;
   return Array.isArray(data) ? data[0] || {} : data;
 }

@@ -10,7 +10,7 @@ import {
 } from "./auth_client.js?v=25";
 import { applyDashboardPreferences } from "./dashboard_preferences.js";
 import { renderFavoriteForms } from "./favorite_forms.js?v=3";
-import { populateAppSidebar, setupAppNavigation } from "./app_navigation.js?v=15";
+import { populateAppSidebar, setupAppNavigation } from "./app_navigation.js?v=17";
 import { moonEvents } from "./moon_calendar.js";
 import { farmerButtonMarkup, setupFarmerCards } from "./farmer_card.js?v=1";
 import { photoButtonMarkup, setupPhotoViewer } from "./photo_viewer.js?v=1";
@@ -137,7 +137,9 @@ async function init() {
   document.addEventListener("farmer-card-updated", () => void loadAdminData());
   renderFavoriteForms(document.getElementById("adminFavoriteForms"), state.profile);
   applyDashboardPreferences(state.profile);
-  document.body.removeAttribute("data-auth-pending");
+  if (!document.body.classList.contains("users-page")) {
+    document.body.removeAttribute("data-auth-pending");
+  }
   if (!hasAdminDataView()) return;
   setDefaultControls();
   bindEvents();
