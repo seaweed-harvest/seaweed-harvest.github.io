@@ -1,0 +1,35 @@
+name: Field and dryer runtime interface checks
+on:
+  pull_request:
+    paths:
+      - 'assets/js/reef_mkwiro_raft_labels.js'
+      - 'assets/js/reef_nursery_site_capture.js'
+      - 'assets/js/mawimbi_process_flow.js'
+      - 'assets/js/dryer_table_*.js'
+      - 'assets/css/dryer_table.css'
+      - 'reef_nursery_seaweed_data.html'
+      - 'mawimbi_process_flow.html'
+      - 'dryer_table.html'
+      - 'service-worker.js'
+      - 'tests/wp0*_*.test.mjs'
+      - '.github/workflows/field-dryer-runtime-check.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual handler and regression checks
+        run: |
+          node --check assets/js/reef_nursery_site_capture.js
+          node --check assets/js/mawimbi_process_flow.js
+          node --check assets/js/dryer_table_form.js
+          node --check assets/js/dryer_table_bootstrap.js
+          node --check assets/js/dryer_table_language.js
+          node --test tests/wp02_field_and_stage.test.mjs tests/wp03_dryer_interface.test.mjs
+          python3 tests/dryer_table_payment_logic_test.py
