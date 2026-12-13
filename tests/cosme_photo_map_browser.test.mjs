@@ -50,6 +50,7 @@ try{
   await page.getByRole("button",{name:"Mkwiro (2)",exact:true}).waitFor();
   assert.equal(await page.getByRole("button",{name:"GPS only",exact:true}).getAttribute("aria-pressed"),"true");
   await page.getByRole("button",{name:"Tumbe (1)",exact:true}).click();
+  await page.waitForFunction(()=>{const view=renderer.getView();return Math.abs(view.lat+4.46465)<0.002 && Math.abs(view.lng-39.50539)<0.002;},{},{timeout:5000});
   const view=await page.evaluate(()=>renderer.getView());
   assert.ok(Math.abs(view.lat+4.46465)<0.002 && Math.abs(view.lng-39.50539)<0.002);
   await page.evaluate(async()=>mount([photos[2]],renderer.getView()));

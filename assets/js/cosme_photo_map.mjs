@@ -139,7 +139,7 @@ export async function createPhotoMap({client,host,photos,totalPhotos=photos,buck
   const visiblePositions=()=>gpsOnly?located.filter(p=>p.source==="gps"):located;
   function fitToPhotos(shown=visiblePositions()){
     if(!shown.length)return;
-    if(shown.length===1){map.setView([shown[0].lat,shown[0].lng],14);return}
+    if(shown.length===1){map.setView([shown[0].lat,shown[0].lng],14,{animate:false});return}
     map.fitBounds(L.latLngBounds(shown.map(p=>[p.lat,p.lng])),{
       padding:[35,35],maxZoom:14,animate:false
     });
