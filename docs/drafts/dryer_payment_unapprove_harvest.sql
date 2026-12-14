@@ -154,4 +154,61 @@ begin
 end;
 $migration$;
 
+-- Preserve the installed measurement-integrity trigger. Only a pure, unpaid withdrawal
+-- can bypass its existing source-validity check; reapproval, settlement and review still enforce it.
+do $integrity$
+declare
+  f regprocedure:='private.seaweed_drying_guard_payment_integrity()'::regprocedure;
+  d text; a text; b text; owner_before oid; acl_before aclitem[]; config_before text[]; security_before boolean;
+begin
+  select pg_get_functiondef(oid),proowner,proacl,proconfig,prosecdef
+    into d,owner_before,acl_before,config_before,security_before from pg_proc where oid=f;
+  if d is null or not security_before then raise exception 'Unexpected dryer payment integrity authority'; end if;
+  for a,b in select * from (values
+    ($old$  if tg_table_name='seaweed_drying_activity_day_decisions' then
+    if new.approved_at is null then return new; end if;$old$,$new$  if tg_table_name='seaweed_drying_activity_day_decisions' then
+    -- Withdrawal must remain possible when formerly approved measurements become invalid.
+    -- Only the inactive marker and its update time may change; never permit paid/reserved withdrawal.
+    if tg_op='UPDATE' then
+      if old.approval_active and not new.approval_active
+         and (to_jsonb(new)-'approval_active'-'updated_at') is not distinct from
+             (to_jsonb(old)-'approval_active'-'updated_at') then
+        if exists(select 1 from public.seaweed_drying_payment_activity_days a where a.activity_day_decision_id=old.id)
+           or exists(select 1 from public.seaweed_drying_payment_reviews r where r.status='review_generated' and old.id=any(r.activity_day_decision_ids)) then
+          raise exception 'Paid or reserved approvals cannot be withdrawn.' using errcode='23514';
+        end if;
+        return new;
+      end if;
+    end if;
+    if not new.approval_active then
+      raise exception 'Inactive approval cannot be changed except by reapproval.' using errcode='23514';
+    end if;
+    if new.approved_at is null then return new; end if;$new$),
+    ($old$  elsif tg_table_name='seaweed_drying_payment_activity_days' then
+    v_bad_date:=new.activity_date;$old$,$new$  elsif tg_table_name='seaweed_drying_payment_activity_days' then
+    if exists(select 1 from public.seaweed_drying_activity_day_decisions d where d.id=new.activity_day_decision_id and not d.approval_active) then
+      raise exception 'Activity day is not approved for payment.' using errcode='23514';
+    end if;
+    v_bad_date:=new.activity_date;$new$),
+    ($old$    if new.status<>'review_generated' then return new; end if;
+    select d.id,d.assistant_key,d.activity_date$old$,$new$    if new.status<>'review_generated' then return new; end if;
+    if exists(select 1 from public.seaweed_drying_activity_day_decisions d where d.id=any(new.activity_day_decision_ids) and not d.approval_active) then
+      raise exception 'Activity day is not approved for review.' using errcode='23514';
+    end if;
+    select d.id,d.assistant_key,d.activity_date$new$)
+  ) as changes(old_text,new_text)
+  loop
+    if (length(d)-length(replace(d,a,'')))/length(a)<>1 or strpos(d,b)>0 then
+      raise exception 'Payment integrity patch anchor changed; re-review before release';
+    end if;
+    d:=replace(d,a,b);
+  end loop;
+  execute d;
+  if not exists(select 1 from pg_proc where oid=f and proowner=owner_before
+    and proacl is not distinct from acl_before and proconfig is not distinct from config_before and prosecdef=security_before) then
+    raise exception 'Payment integrity trigger authority drift';
+  end if;
+end
+$integrity$;
+
 commit;

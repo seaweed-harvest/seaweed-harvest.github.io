@@ -13,7 +13,7 @@ create table public.seaweed_drying_activity_day_decisions(
  approved_work_amount_kes integer not null,phone_data_allowance_kes integer not null,
  unique(assistant_key,activity_date)
 );
-create table public.seaweed_drying_payment_activity_days(activity_day_decision_id uuid primary key);
+create table public.seaweed_drying_payment_activity_days(activity_day_decision_id uuid primary key, assistant_key text default 'ra',activity_date date default '2026-10-02');
 create table public.seaweed_drying_payment_reviews(id uuid primary key default gen_random_uuid(),status text not null,activity_day_decision_ids uuid[] not null);
 create function private.seaweed_harvest_cosme_finance_owner_profile(p_account_access_token text) returns jsonb
 language plpgsql security definer set search_path='' as $owner$
@@ -94,3 +94,52 @@ begin
  end loop;
 end
 $grants$;
+
+-- Exact current measurement-integrity routine, with synthetic invalid-day source only.
+create table private.fixture_unverified_days(assistant_key text,activity_date date,primary key(assistant_key,activity_date));
+create function private.seaweed_drying_unverified_day_count(p_key text,p_date date) returns bigint language sql stable as $$select count(*) from private.fixture_unverified_days where assistant_key=p_key and activity_date=p_date$$;
+CREATE OR REPLACE FUNCTION private.seaweed_drying_guard_payment_integrity()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_bad_date date;
+  v_assistant text;
+  v_decision uuid;
+begin
+  if tg_table_name='seaweed_drying_activity_day_decisions' then
+    if new.approved_at is null then return new; end if;
+    v_bad_date:=new.activity_date;
+    v_assistant:=new.assistant_key;
+  elsif tg_table_name='seaweed_drying_payment_activity_days' then
+    v_bad_date:=new.activity_date;
+    v_assistant:=new.assistant_key;
+  elsif tg_table_name='seaweed_drying_payment_reviews' then
+    if new.status<>'review_generated' then return new; end if;
+    select d.id,d.assistant_key,d.activity_date
+      into v_decision,v_assistant,v_bad_date
+    from public.seaweed_drying_activity_day_decisions d
+    where d.id=any(new.activity_day_decision_ids)
+      and private.seaweed_drying_unverified_day_count(d.assistant_key,d.activity_date)>0
+    order by d.activity_date limit 1;
+    if v_bad_date is null then return new; end if;
+  else
+    raise exception 'Unexpected dryer payment integrity trigger on %',tg_table_name;
+  end if;
+
+  if private.seaweed_drying_unverified_day_count(v_assistant,v_bad_date)>0 then
+    raise exception
+      'Dryer activity on % includes unverified or implausible measurements. Correct or resolve flagged source records before approval/payment.',
+      v_bad_date
+      using errcode='23514';
+  end if;
+  return new;
+end;
+$function$
+
+;
+create trigger seaweed_drying_guard_approval_integrity before insert or update on public.seaweed_drying_activity_day_decisions for each row execute function private.seaweed_drying_guard_payment_integrity();
+create trigger seaweed_drying_guard_settlement_integrity before insert on public.seaweed_drying_payment_activity_days for each row execute function private.seaweed_drying_guard_payment_integrity();
+create trigger seaweed_drying_guard_review_integrity before insert on public.seaweed_drying_payment_reviews for each row execute function private.seaweed_drying_guard_payment_integrity();

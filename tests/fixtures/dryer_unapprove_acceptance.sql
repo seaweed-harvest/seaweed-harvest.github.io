@@ -5,6 +5,8 @@ insert into public.seaweed_drying_activity_day_decisions(id,assistant_key,activi
  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc','ra','2026-10-03',550,0,'2026-10-04T00:00:00Z');
 insert into public.seaweed_drying_payment_activity_days values('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
 insert into public.seaweed_drying_payment_reviews(status,activity_day_decision_ids) values('review_generated',array['cccccccc-cccc-4ccc-8ccc-cccccccccccc'::uuid]);
+-- The source was valid at approval, then became unverified. Withdrawal must still work.
+insert into private.fixture_unverified_days values('ra','2026-10-01');
 set local role authenticated;
 do $test$
 declare d uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; old_at timestamptz:='2026-10-02T00:00:00Z'; x jsonb;
@@ -40,6 +42,31 @@ begin
   perform public.record_authenticated_seaweed_drying_activity_payment('fixture',gen_random_uuid(),array[d],current_date,null,null);
   raise exception 'Withdrawn payment accepted';
  exception when raise_exception then if sqlerrm not like 'Activity day % is not approved%' then raise;end if;end;
+ begin
+  perform public.save_authenticated_seaweed_drying_activity_day_decision('fixture','ra','2026-10-01',500,100,null);
+  raise exception 'Invalid measurement reapproved';
+ exception when check_violation then if sqlerrm not like 'Dryer activity on % includes unverified%' then raise;end if;end;
+end
+$test$;
+reset role;
+-- Trigger-level defenses also cover alternate privileged payment routes.
+do $direct$
+begin
+ begin
+  insert into public.seaweed_drying_payment_activity_days(activity_day_decision_id) values('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+  raise exception 'Withdrawn direct allocation accepted';
+ exception when check_violation then if sqlerrm not like 'Activity day is not approved for payment%' then raise;end if;end;
+ begin
+  insert into public.seaweed_drying_payment_reviews(status,activity_day_decision_ids) values('review_generated',array['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid]);
+  raise exception 'Withdrawn direct review accepted';
+ exception when check_violation then if sqlerrm not like 'Activity day is not approved for review%' then raise;end if;end;
+end
+$direct$;
+delete from private.fixture_unverified_days;
+set local role authenticated;
+do $reapprove$
+declare d uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; old_at timestamptz:='2026-10-02T00:00:00Z'; x jsonb;
+begin
  x:=public.save_authenticated_seaweed_drying_activity_day_decision('fixture','ra','2026-10-01',500,100,null);
  if x->>'approval_active'<>'true' or (x->>'approved_at')::timestamptz=old_at then raise exception 'Reapproval failed';end if;
  begin
@@ -47,7 +74,7 @@ begin
   raise exception 'Old approval replay accepted';
  exception when raise_exception then if sqlerrm not like 'This approval changed%' then raise;end if;end;
 end
-$test$;
+$reapprove$;
 reset role;
 do $verify$
 begin
