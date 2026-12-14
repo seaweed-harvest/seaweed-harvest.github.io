@@ -51,7 +51,7 @@ const sites=[{site_code:"MK-R1",location:"mkwiro",site_name:"Rectangular, raft",
 const context={allowed:true,access_mode:"authenticated",sites};
 const base={rope_number:1,cycle_number:1,status:"closed",species:"spinosum",date_seeded:"2026-10-01",rope_weight_kg:0.1,initial_weight_kg:1.6,week_2_date:"2026-10-13",week_2_kg:3.455,week_4_date:"2026-10-28",week_4_kg:8.1};
 const calls=[];
-async function read(name,{p_site_code:code}) {
+async function readGrowthFixture(name,{p_site_code:code}) {
   calls.push([name,code]);
   if(name.endsWith("seed_counts"))return {site_code:code,rows:code==="MK-R1"?[{cycle_id:"first",initial_count:0,week_2_count:12}]:[]};
   return {site_code:code,rows:code==="MK-R1"?[
@@ -60,7 +60,7 @@ async function read(name,{p_site_code:code}) {
   ]:[{...base,cycle_id:"third",status:"active",week_2_kg:1.2,rope_weight_kg:null}]};
 }
 test("every site and saved cycle, blank placeholders omitted, counts joined",async()=>{
-  const rows=await loadGrowthRecords(context,read);
+  const rows=await loadGrowthRecords(context,readGrowthFixture);
   assert.equal(rows.length,3);
   assert.deepEqual(rows.map(x=>x.row.cycle_id),["first","second","third"]);
   assert.equal(calls.length,4);
@@ -87,10 +87,10 @@ test("anonymous, unavailable sites, failed request and malformed payload reject"
   let called=false;
   await assert.rejects(loadGrowthRecords({...context,access_mode:"public"},()=>{called=true}),/sign-in/);
   assert.equal(called,false);
-  await assert.rejects(loadGrowthRecords({...context,sites:[]},read),/No authorised/);
+  await assert.rejects(loadGrowthRecords({...context,sites:[]},readGrowthFixture),/No authorised/);
   await assert.rejects(loadGrowthRecords(context,async(name,args)=>{
     if(args.p_site_code===sites[1].site_code)throw Error("offline");
-    return read(name,args);
+    return readGrowthFixture(name,args);
   }),/offline/);
   await assert.rejects(loadGrowthRecords(context,async()=>({rows:[]})),/Incomplete/);
 });
