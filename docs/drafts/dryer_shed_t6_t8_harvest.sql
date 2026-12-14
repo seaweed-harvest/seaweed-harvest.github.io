@@ -97,4 +97,55 @@ begin
 end;
 $migration$;
 
+-- Correct an existing current-schema trigger error caught by disposable rehearsal.
+-- Keep every measurement/completion criterion, ownership and grant unchanged.
+do $completion$
+declare
+ f regprocedure:='private.seaweed_drying_assert_valid_completion()'::regprocedure;
+ d text; before_owner oid; before_acl aclitem[]; before_config text[]; before_security boolean;
+ old_fragment text:=$old$ if tg_op='UPDATE' and tg_table_name='seaweed_drying_bay_records'
+    and new.loading_at is not distinct from old.loading_at
+    and new.loading_weight_g is not distinct from old.loading_weight_g
+    and new.unloading_at is not distinct from old.unloading_at
+    and new.unloading_weight_g is not distinct from old.unloading_weight_g then return new; end if;
+ if tg_op='UPDATE' and tg_table_name='seaweed_drying_submissions'
+    and new.record_status is not distinct from old.record_status
+    and new.confirmed_accurate is not distinct from old.confirmed_accurate then return new; end if;
+ v_id := case
+   when tg_table_name='seaweed_drying_submissions'
+     then case when tg_op='DELETE' then old.id else new.id end
+   else case when tg_op='DELETE' then old.submission_id else new.submission_id end
+ end;$old$;
+ new_fragment text:=$new$ -- Dispatch by row type before evaluating row-specific fields. PostgreSQL
+ -- resolves record field names even when another boolean term would be false.
+ if tg_table_name='seaweed_drying_bay_records' then
+   if tg_op='UPDATE' then
+     if new.loading_at is not distinct from old.loading_at
+        and new.loading_weight_g is not distinct from old.loading_weight_g
+        and new.unloading_at is not distinct from old.unloading_at
+        and new.unloading_weight_g is not distinct from old.unloading_weight_g then return new; end if;
+   end if;
+   if tg_op='DELETE' then v_id:=old.submission_id; else v_id:=new.submission_id; end if;
+ elsif tg_table_name='seaweed_drying_submissions' then
+   if tg_op='UPDATE' then
+     if new.record_status is not distinct from old.record_status
+        and new.confirmed_accurate is not distinct from old.confirmed_accurate then return new; end if;
+   end if;
+   if tg_op='DELETE' then v_id:=old.id; else v_id:=new.id; end if;
+ else
+   raise exception 'Unexpected dryer completion trigger relation';
+ end if;$new$;
+begin
+ select pg_get_functiondef(oid),proowner,proacl,proconfig,prosecdef
+  into d,before_owner,before_acl,before_config,before_security from pg_proc where oid=f;
+ if d is null or not before_security
+    or (length(d)-length(replace(d,old_fragment,'')))/length(old_fragment)<>1
+    or strpos(d,new_fragment)>0 then raise exception 'Completion trigger drift; re-review release';end if;
+ execute replace(d,old_fragment,new_fragment);
+ if not exists(select 1 from pg_proc where oid=f and proowner=before_owner
+   and proacl is not distinct from before_acl and proconfig is not distinct from before_config and prosecdef=before_security)
+ then raise exception 'Completion trigger authority changed';end if;
+end
+$completion$;
+
 commit;
