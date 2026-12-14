@@ -36,10 +36,12 @@
             <p id="reefAccessStatus" class="reef-access-status" aria-live="polite">Opening form…</p>
           </div>
           <div class="form-panel-actions">
+            <button id="reefDownloadGrowthCsv" class="secondary-action" type="button" hidden>Download complete growth trials (CSV)</button>
             <button id="reefRetryConnection" class="secondary-action" type="button" hidden>Retry opening form</button>
             <a id="reefSignInAction" class="secondary-action reef-sign-in-action" href="./login.html?return=reef_nursery_seaweed_data.html" hidden>Sign in</a>
           </div>
         </div>
+        <p id="reefGrowthExportStatus" class="admin-status" role="status" aria-live="polite"></p>
         <div id="reefAccessGate" class="reef-share-gate-message reef-access-gate" hidden role="alert"></div>
         <form id="reefSeaweedForm" class="reef-seaweed-form standard-form standard-form-capture-layout" novalidate>
           <p id="reefSiteCaptureStatus" class="admin-status" aria-live="polite">Loading Seaweed Data Collection…</p>
@@ -47,6 +49,6 @@
       </section>
     </section>
   </main>
-  <script type="module" src="./assets/js/reef_nursery_site_capture.js?v=20261213fieldlabels"></script>
+  <script type="module" src="./assets/js/reef_nursery_site_capture.js?v=20261214growthcsv"></script>
 </body>
 </html>

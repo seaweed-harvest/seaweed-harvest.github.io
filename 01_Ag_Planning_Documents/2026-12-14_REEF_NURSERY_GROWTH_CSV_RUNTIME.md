@@ -1,0 +1,9 @@
+# Nursery growth trials — complete CSV runtime integration
+
+Owner request: one click to download all saved growth-trial measurements. Runtime base `3d2ec9982d3b5afe5ed3284bf4395bd8e362db24`; source candidate seaweed-harvest/Seaweed_Harvest#166 at `27cc04e468bba438bf085f605c087add7f3de433`. Single runtime draft, Lane B (cache asset and cross-repository source parity); direct owner continuation authorises implementation staging only, not merge or public deployment. No permissions, SQL, financial records, or measurement edits.
+
+Scope: preserve the current runtime capture controller and add only the reviewed export module, authenticated button/handler, shared toolbar status, asset cache entry and focused tests in the existing field gate. The module is byte-identical to source, with .js extension matching runtime path conventions. The source CSV excludes recorder/team names and audit/photos. It exports saved active and closed nondeleted rope cycles from existing scoped history/count endpoints, raw weights and dates, net values and actual elapsed-day calculations; missing values remain blank. Project Summary link is separate.
+
+Acceptance: prior read-only production snapshot 96 cycles across 10 active sites, 95 W4 and 35 W6 weights, no seed-count rows. Scope/permission enforcement remains server-side. Verify complete authorized download, signed-out hidden button, no partial download after read failure, no stored-data writes, phone/desktop toolbar layout, existing capture and offline shell behavior. Run the existing field/runtime tests and other selected checks; authenticated desktop/mobile download remains a separate acceptance step. No test execution claimed at commit creation.
+
+Rollback: revert only this runtime PR, restoring old controller/HTML/worker and cache version; no data migration or permissions to undo. Public release requires separate recorded owner approval after tests and diff review.

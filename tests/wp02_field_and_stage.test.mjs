@@ -45,3 +45,75 @@ test('stage form preserves hidden metadata, explicit minor/major controls and ex
  assert.ok(stage.includes('Object.fromEntries(new FormData(form).entries())'));
  assert.match(read('assets/js/app_navigation.js'),/isProtectedOwner\(profile\)[\s\S]{0,160}Mawimbi Process Flow[\s\S]{0,120}requiredAggregator: "MAWIMBI"/);
 });
+
+const {loadGrowthRecords,growthCsv}=await import("data:text/javascript;base64,"+Buffer.from(read("assets/js/reef_nursery_growth_export.js")).toString("base64"));
+const sites=[{site_code:"MK-R1",location:"mkwiro",site_name:"Rectangular, raft",structure_type:"raft"},{site_code:"TB-SF1/R1",location:"tumbe",site_name:"=unsafe",structure_type:"off_bottom"}];
+const context={allowed:true,access_mode:"authenticated",sites};
+const base={rope_number:1,cycle_number:1,status:"closed",species:"spinosum",date_seeded:"2026-10-01",rope_weight_kg:0.1,initial_weight_kg:1.6,week_2_date:"2026-10-13",week_2_kg:3.455,week_4_date:"2026-10-28",week_4_kg:8.1};
+const calls=[];
+async function read(name,{p_site_code:code}) {
+  calls.push([name,code]);
+  if(name.endsWith("seed_counts"))return {site_code:code,rows:code==="MK-R1"?[{cycle_id:"first",initial_count:0,week_2_count:12}]:[]};
+  return {site_code:code,rows:code==="MK-R1"?[
+    {...base,cycle_id:"first"},{...base,cycle_id:"second",status:"active",cycle_number:2,date_seeded:"2026-11-09",week_2_date:"2026-11-19",week_2_kg:1.4,week_4_date:null,week_4_kg:null},
+    {cycle_id:"empty",rope_number:2,cycle_number:1,status:"active"}
+  ]:[{...base,cycle_id:"third",status:"active",week_2_kg:1.2,rope_weight_kg:null}]};
+}
+test("every site and saved cycle, blank placeholders omitted, counts joined",async()=>{
+  const rows=await loadGrowthRecords(context,read);
+  assert.equal(rows.length,3);
+  assert.deepEqual(rows.map(x=>x.row.cycle_id),["first","second","third"]);
+  assert.equal(calls.length,4);
+  assert.equal(rows[0].counts.initial_count,0);
+  const csv=growthCsv(rows);
+  assert.ok(csv.includes('"Rectangular, raft"'));
+  assert.ok(csv.includes('"\'=unsafe"'));
+  assert.ok(csv.includes('"-20"'));
+  assert.ok(!csv.includes('"empty"'));
+  assert.ok(!csv.includes("undefined"));
+  const [header,...data]=csv.trim().split("\r\n");
+  const columns=header.replace(/^\uFEFF/,"").split(",");
+  const parse=s=>[...s.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map(m=>(m[1]??m[2]).replace(/""/g,'"'));
+  const first=parse(data[0]),second=parse(data[1]),third=parse(data[2]);
+  const get=(r,k)=>r[columns.indexOf(k)];
+  assert.equal(get(first,"w0_w2_days"),"12");
+  assert.equal(get(first,"w0_w2_gain_g_day"),"154.583333");
+  assert.equal(get(first,"initial_count"),"0");
+  assert.equal(get(second,"week_4_gross_kg"),"");
+  assert.equal(get(third,"initial_net_kg"),"");
+  assert.equal(get(third,"w0_w2_sgr_pct_day"),"");
+});
+test("anonymous, unavailable sites, failed request and malformed payload reject",async()=>{
+  let called=false;
+  await assert.rejects(loadGrowthRecords({...context,access_mode:"public"},()=>{called=true}),/sign-in/);
+  assert.equal(called,false);
+  await assert.rejects(loadGrowthRecords({...context,sites:[]},read),/No authorised/);
+  await assert.rejects(loadGrowthRecords(context,async(name,args)=>{
+    if(args.p_site_code===sites[1].site_code)throw Error("offline");
+    return read(name,args);
+  }),/offline/);
+  await assert.rejects(loadGrowthRecords(context,async()=>({rows:[]})),/Incomplete/);
+});
+test("duplicate cycle rejects rather than returning incomplete CSV",async()=>{
+  await assert.rejects(loadGrowthRecords(context,async(name,{p_site_code:code})=>({site_code:code,rows:name.endsWith("seed_counts")?[]:[{...base,cycle_id:"duplicate"}]})),/duplicate/);
+});
+
+test('growth download handler is signed-in only, aborts partial exports and re-enables the button',async()=>{
+ const capture=read('assets/js/reef_nursery_site_capture.js');
+ const handler=capture.slice(capture.indexOf('function bindGrowthDownload() {'),capture.indexOf('async function configureStandaloneShell() {'));
+ const html=read('reef_nursery_seaweed_data.html'),worker=read('service-worker.js');
+ assert.match(html,/id="reefDownloadGrowthCsv"[^>]*hidden/);
+ assert.ok(html.includes('reef_nursery_site_capture.js?v=20261214growthcsv'));
+ assert.ok(worker.includes('"./assets/js/reef_nursery_growth_export.js"'));
+ assert.ok(capture.includes('bindEvents();\n    bindGrowthDownload();'));
+ let listener, downloads=0, fail=false;
+ const button={hidden:true,disabled:false,addEventListener(type,cb){assert.equal(type,'click');listener=cb;}};
+ const status={textContent:''};
+ const state={context:{access_mode:'public'}};
+ const scope=vm.createContext({state,document:{getElementById:id=>id==='reefDownloadGrowthCsv'?button:status},readWithDeadline:fn=>fn(),rpc:async()=>context,loadGrowthRecords:async()=>{assert.equal(button.disabled,true);if(fail)throw Error('offline');return [{row:{}}];},saveGrowthCsv:()=>{downloads++;},connectionErrorMessage:(_error,message)=>message});
+ vm.runInContext(handler,scope);
+ scope.bindGrowthDownload();assert.equal(button.hidden,true);assert.equal(listener,undefined);
+ state.context.access_mode='authenticated';scope.bindGrowthDownload();assert.equal(button.hidden,false);
+ await listener();assert.equal(downloads,1);assert.equal(button.disabled,false);assert.match(status.textContent,/1 rope cycles/);
+ fail=true;await listener();assert.equal(downloads,1);assert.equal(button.disabled,false);assert.match(status.textContent,/No partial CSV/);
+});

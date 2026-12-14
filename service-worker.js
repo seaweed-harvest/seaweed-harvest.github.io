@@ -1,4 +1,4 @@
-const CACHE_VERSION = "seaweed-harvest-collection-v197-dryer-t8";
+const CACHE_VERSION = "seaweed-harvest-collection-v198-growth-csv";
 const NETWORK_TIMEOUT_MS = 5000;
 const APP_SHELL = [
   "./",
@@ -83,6 +83,7 @@ const APP_SHELL = [
   "./assets/js/site_water_sample_photos.js",
   "./assets/js/reef_nursery_boot.js",
   "./assets/js/reef_nursery_site_capture.js",
+  "./assets/js/reef_nursery_growth_export.js",
   "./assets/js/reef_sample_rope_stage_photos.js",
   "./assets/js/reef_nursery_site_capture_math.js",
   "./assets/js/reef_mkwiro_raft_labels.js",

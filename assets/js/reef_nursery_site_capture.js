@@ -4,6 +4,7 @@ import { formatWeightPerLine } from "./reef_nursery_site_capture_math.js?v=1";
 import { reefSiteDisplayLabel } from "./reef_mkwiro_raft_labels.js?v=3";
 import { createSampleStagePhotoController } from "./reef_sample_rope_stage_photos.js?v=1";
 import { connectionErrorMessage, isConnectionError, readWithDeadline } from "./connection_status.js";
+import { loadGrowthRecords, saveGrowthCsv } from "./reef_nursery_growth_export.js?v=1";
 
 const PHOTO_BUCKET = "reef-seaweed-record-photos";
 const MAX_SOURCE_PHOTO_BYTES = 25 * 1024 * 1024;
@@ -96,6 +97,7 @@ async function init() {
     cacheElements();
     els.reefStartSiteTrial.hidden = state.context?.access_mode !== "authenticated";
     bindEvents();
+    bindGrowthDownload();
     initializeNewCapture({ preservePeople: true, useStoredPeople: true });
 
     document.body.removeAttribute("data-auth-pending");
@@ -114,6 +116,32 @@ async function init() {
   } finally {
     startupInFlight = false;
   }
+}
+
+function bindGrowthDownload() {
+  const button = document.getElementById("reefDownloadGrowthCsv");
+  const status = document.getElementById("reefGrowthExportStatus");
+  if (!button || !status || state.context?.access_mode !== "authenticated") return;
+  button.hidden = false;
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    status.textContent = "Preparing all saved growth trials…";
+    try {
+      const context = await readWithDeadline(signal => rpc("ag_reef_site_capture_workspace_context", {}, signal));
+      const records = await loadGrowthRecords(context, (name,args) =>
+        readWithDeadline(signal => rpc(name,args,signal)));
+      if (!records.length) {
+        status.textContent = "No saved growth-trial records found.";
+        return;
+      }
+      saveGrowthCsv(records);
+      status.textContent = "Download requested: " + records.length + " rope cycles. Saved records only.";
+    } catch (error) {
+      status.textContent = connectionErrorMessage(error, "Complete dataset unavailable. No partial CSV was downloaded.");
+    } finally {
+      button.disabled = false;
+    }
+  });
 }
 
 async function configureStandaloneShell() {
