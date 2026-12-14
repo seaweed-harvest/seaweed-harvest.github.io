@@ -32,3 +32,24 @@ begin
   if result->>'bay_count'<>'2' then raise exception 'Existing table regression'; end if;
 end $test$;
 rollback;
+
+begin;
+-- Both trigger row types must succeed; deferred check verifies complete record.
+insert into public.seaweed_drying_submissions values('22222222-2222-4222-8222-222222222222','complete',true,'fixture');
+insert into public.seaweed_drying_bay_records values('22222222-2222-4222-8222-222222222222',1,'2026-10-01T08:00:00Z','2026-10-02T08:00:00Z',10000,2000,'fixture');
+set constraints all immediate;
+update public.seaweed_drying_submissions set notes='metadata only' where id='11111111-1111-4111-8111-111111111111';
+update public.seaweed_drying_bay_records set notes='metadata only' where submission_id='11111111-1111-4111-8111-111111111111';
+do $test$
+begin
+ begin
+  update public.seaweed_drying_bay_records set unloading_weight_g=10000 where submission_id='22222222-2222-4222-8222-222222222222';
+  raise exception 'Invalid completed measurement accepted';
+ exception when check_violation then if sqlerrm not like 'Dryer record cannot be marked complete:%' then raise;end if;end;
+ begin
+  update public.seaweed_drying_submissions set confirmed_accurate=false where id='11111111-1111-4111-8111-111111111111';
+  raise exception 'Invalid legacy measurement allowed a substantive completion change';
+ exception when check_violation then if sqlerrm not like 'Dryer record cannot be marked complete:%' then raise;end if;end;
+end
+$test$;
+rollback;
