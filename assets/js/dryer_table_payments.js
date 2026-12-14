@@ -6,6 +6,7 @@ export { calculateSelectedPayment } from "./dryer_payment_math.js?v=1";
 
 const PAYMENT_WORKSPACE_RPC = "list_authenticated_seaweed_drying_payment_workspace";
 const SAVE_DECISION_RPC = "save_authenticated_seaweed_drying_activity_day_decision";
+const UNAPPROVE_DECISION_RPC = "unapprove_authenticated_seaweed_drying_activity_day_decision";
 const RECORD_ADVANCE_RPC = "record_authenticated_seaweed_drying_phone_advance";
 const RECORD_PAYMENT_RPC = "record_authenticated_seaweed_drying_activity_payment";
 const LIST_REVIEWS_RPC = "list_authenticated_seaweed_drying_payment_reviews";
@@ -112,6 +113,7 @@ class DryerPaymentsController {
       selectedDecisionIds: new Set(),
       selectedApprovalKeys: new Set(),
       approving: false,
+      withdrawing: false,
       expandedDays: new Set(),
       expandedPayments: new Set(),
       loaded: false,
@@ -348,7 +350,7 @@ class DryerPaymentsController {
       if (!eligibleIds.has(id)) this.state.selectedDecisionIds.delete(id);
     });
     const approvalKeys = new Set(
-      this.state.activityDays.filter((day) => day.payment_status === "needs_review").map(dayKey)
+      this.state.activityDays.filter((day) => day.payment_status === "needs_review" && day.withdrawal_uncertain !== true).map(dayKey)
     );
     [...this.state.selectedApprovalKeys].forEach((key) => {
       if (!approvalKeys.has(key)) this.state.selectedApprovalKeys.delete(key);
@@ -379,7 +381,7 @@ class DryerPaymentsController {
 
   renderSummary() {
     const needsReview = this.state.activityDays.filter(
-      (day) => day.payment_status === "needs_review"
+      (day) => day.payment_status === "needs_review" && day.withdrawal_uncertain !== true
     ).length;
     const approvedDays = this.state.activityDays.filter(
       (day) => this.isAvailableDay(day)
@@ -450,10 +452,10 @@ class DryerPaymentsController {
     const selectable = this.isAvailableDay(day);
     const reserved = this.reviewForDay(day);
     const selected = selectable && this.state.selectedDecisionIds.has(decisionId);
-    const needsApproval = day.payment_status === "needs_review";
+    const needsApproval = day.payment_status === "needs_review" && day.withdrawal_uncertain !== true;
     const approvalSelected = needsApproval && this.state.selectedApprovalKeys.has(dayKey(day));
     const paid = day.payment_status === "paid";
-    const locked = paid || Boolean(reserved);
+    const locked = paid || Boolean(reserved) || day.withdrawal_uncertain === true;
     const stale = day.source_changed_since_approval === true;
     const workValue = day.qualifies
       ? nonNegativeInteger(day.contract_amount_kes)
@@ -470,7 +472,8 @@ class DryerPaymentsController {
       : `Reference ${formatKes(day.reference_amount_kes)}`;
     const workReadonly = day.qualifies || locked ? " readonly" : "";
     const controlsDisabled = locked ? " disabled" : "";
-    const buttonLabel = day.decision_id ? "Update" : "Approve";
+    const buttonLabel = day.decision_id && day.approval_active !== false ? "Update" : "Approve";
+    const canWithdraw = !locked && day.approval_active === true && Boolean(day.decision_id && day.approved_at);
 
     return `<tr data-payment-day-row data-assistant-key="${escapeAttribute(
       day.assistant_key
@@ -534,7 +537,7 @@ class DryerPaymentsController {
           ? ""
           : `<button type="button" data-save-payment-day>${escapeHtml(
               buttonLabel
-            )}</button>`
+            )}</button>${canWithdraw ? `<button type="button" data-unapprove-payment-day${this.state.withdrawing || this.state.approving ? " disabled" : ""}>Unapprove</button>` : ""}`
       }</td>
     </tr>`;
   }
@@ -639,6 +642,8 @@ class DryerPaymentsController {
       this.toggleActivityDay(toggle);
       return;
     }
+    const withdraw = event.target.closest("[data-unapprove-payment-day]");
+    if (withdraw) { await this.unapproveActivityDay(withdraw); return; }
     const save = event.target.closest("[data-save-payment-day]");
     if (save) await this.saveActivityDay(save);
   }
@@ -690,7 +695,7 @@ class DryerPaymentsController {
 
 
   renderApprovalToolbar() {
-    const pending = this.state.activityDays.filter((day) => day.payment_status === "needs_review");
+    const pending = this.state.activityDays.filter((day) => day.payment_status === "needs_review" && day.withdrawal_uncertain !== true);
     const selected = pending.filter((day) => this.state.selectedApprovalKeys.has(dayKey(day)));
     if (!this.els.dryerApprovalToolbar) return;
     this.els.dryerApprovalToolbar.hidden = pending.length === 0;
@@ -713,7 +718,7 @@ class DryerPaymentsController {
 
   selectAllApprovals() {
     if (this.state.approving) return;
-    const pending = this.state.activityDays.filter((day) => day.payment_status === "needs_review");
+    const pending = this.state.activityDays.filter((day) => day.payment_status === "needs_review" && day.withdrawal_uncertain !== true);
     const allSelected = pending.length > 0 && pending.every((day) =>
       this.state.selectedApprovalKeys.has(dayKey(day))
     );
@@ -731,9 +736,9 @@ class DryerPaymentsController {
   }
 
   async approveSelectedDays() {
-    if (this.state.approving) return;
+    if (this.state.approving || this.state.withdrawing) return;
     const days = this.state.activityDays.filter((day) =>
-      day.payment_status === "needs_review" && this.state.selectedApprovalKeys.has(dayKey(day))
+      day.payment_status === "needs_review" && day.withdrawal_uncertain !== true && this.state.selectedApprovalKeys.has(dayKey(day))
     );
     if (!days.length) return;
 
@@ -822,8 +827,53 @@ class DryerPaymentsController {
       : formatKes(work + phone);
   }
 
+  async unapproveActivityDay(button) {
+    if (this.state.approving || this.state.withdrawing || this.state.loading) return;
+    const row = button.closest("[data-payment-day-row]");
+    const day = row && this.dayByDecisionId(row.dataset.decisionId);
+    if (!day || day.approval_active !== true || !day.approved_at ||
+        day.payment_status === "paid" || day.withdrawal_uncertain === true || this.reviewForDay(day)) return;
+    if (!window.confirm(`Unapprove ${formatDateKey(day.activity_date)}? This returns the day to Needs review and retains the amounts. No payment will be changed.`)) return;
+    this.state.withdrawing = true;
+    button.disabled = true;
+    try {
+      const result = await callPaymentRpc(UNAPPROVE_DECISION_RPC, {
+        p_decision_id: day.decision_id,
+        p_expected_approved_at: day.approved_at
+      });
+      if (String(result?.id) !== String(day.decision_id) || result.approval_active !== false) {
+        throw new Error("Withdrawal result could not be verified; refresh before retrying.");
+      }
+      // Remove the payable state immediately, even if the refresh fails.
+      day.approval_active = false;
+      day.payment_status = "needs_review";
+      this.state.selectedDecisionIds.delete(String(day.decision_id));
+      this.state.selectedApprovalKeys.delete(dayKey(day));
+      this.renderSummary();
+      this.renderActivityDays();
+      await this.loadWorkspace();
+      if (this.state.activityDays.some(d => String(d.decision_id) === String(day.decision_id) && d.approval_active === false)) {
+        setStatus(this.els.dryerPaymentActivityStatus, `${formatDateKey(day.activity_date)} returned to Needs review.`);
+      }
+    } catch (error) {
+      // A transport failure is uncertain. Remove the selection and refresh;
+      // do not retry or claim that the withdrawal did not occur.
+      day.withdrawal_uncertain = true;
+      this.state.selectedDecisionIds.delete(String(day.decision_id));
+      this.state.selectedApprovalKeys.delete(dayKey(day));
+      this.renderSummary();
+      this.renderActivityDays();
+      await this.loadWorkspace();
+      setStatus(this.els.dryerPaymentActivityStatus, error?.message || String(error), "error");
+    } finally {
+      this.state.withdrawing = false;
+      button.disabled = false;
+      this.els.dryerActivityDayRows?.querySelectorAll("[data-unapprove-payment-day]").forEach(b => { b.disabled = false; });
+    }
+  }
+
   async saveActivityDay(button) {
-    if (this.state.approving) return;
+    if (this.state.approving || this.state.withdrawing) return;
     const row = button.closest("[data-payment-day-row]");
     const detail = row?.nextElementSibling;
     if (!row) return;
@@ -833,7 +883,7 @@ class DryerPaymentsController {
         && candidate.activity_date === row.dataset.activityDate
       )
     );
-    if (!day || day.payment_status === "paid") return;
+    if (!day || day.payment_status === "paid" || day.withdrawal_uncertain === true || this.reviewForDay(day)) return;
 
     const workInput = row.querySelector("[data-payment-work-input]");
     const phoneSelect = row.querySelector("[data-payment-phone-select]");
@@ -1315,6 +1365,8 @@ class DryerPaymentsController {
 function isSelectableDay(day) {
   return Boolean(
     day?.decision_id
+    && day?.withdrawal_uncertain !== true
+    && day?.approval_active !== false
     && day?.payment_status === "approved_unpaid"
     && day?.source_changed_since_approval !== true
   );

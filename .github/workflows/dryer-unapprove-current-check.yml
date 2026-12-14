@@ -1,0 +1,47 @@
+name: Dryer unpaid approval withdrawal acceptance
+on:
+  pull_request:
+    paths:
+      - 'assets/js/dryer_table_payments.js'
+      - 'dryer_table_records.html'
+      - 'docs/drafts/dryer_payment_unapprove_harvest.sql'
+      - 'tests/dryer_unapprove_current.test.mjs'
+      - 'tests/fixtures/dryer_unapprove_*'
+      - '.github/workflows/dryer-unapprove-current-check.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic_test_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGPASSWORD: synthetic_test_only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Current UI handler and existing payment regression
+        run: |
+          node --check assets/js/dryer_table_payments.js
+          node --test tests/dryer_unapprove_current.test.mjs
+          python3 tests/dryer_table_payment_logic_test.py
+      - name: Disposable PostgreSQL withdrawal and guarded payment routes
+        run: |
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "create database dryer_unapprove_test"
+          for file in tests/fixtures/dryer_unapprove_schema.sql docs/drafts/dryer_payment_unapprove_harvest.sql tests/fixtures/dryer_unapprove_acceptance.sql; do
+            psql -h 127.0.0.1 -U postgres -d dryer_unapprove_test -v ON_ERROR_STOP=1 -f "$file"
+          done
+          python3 tests/fixtures/dryer_unapprove_concurrency.py dryer_unapprove_test
