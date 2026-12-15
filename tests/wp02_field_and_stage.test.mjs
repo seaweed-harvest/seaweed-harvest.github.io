@@ -117,3 +117,15 @@ test('growth download handler is signed-in only, aborts partial exports and re-e
  await listener();assert.equal(downloads,1);assert.equal(button.disabled,false);assert.match(status.textContent,/1 rope cycles/);
  fail=true;await listener();assert.equal(downloads,1);assert.equal(button.disabled,false);assert.match(status.textContent,/No partial CSV/);
 });
+
+
+test('project summary links to existing guarded nursery export from overview and register',()=>{
+ const metrics=read('cosme_metrics.html'),nursery=read('reef_nursery_seaweed_data.html');
+ const overview=metrics.slice(metrics.indexOf('<section id="overview">'),metrics.indexOf('<section id="current"'));
+ const register=metrics.slice(metrics.indexOf('<section id="register"'),metrics.indexOf('<section id="register"')+2000);
+ for(const view of [overview,register]){
+  assert.match(view,/href="\.\/reef_nursery_seaweed_data\.html">Open growth trial CSV export<\/a>/);
+  assert.match(view,/Nursery access is required/);
+ }
+ assert.match(nursery,/id="reefDownloadGrowthCsv"[^>]*hidden/);
+});
